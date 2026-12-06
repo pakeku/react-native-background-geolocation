@@ -53,30 +53,30 @@ describe('isPlausibleSpeed', () => {
       true
     );
     // ~50 m in 10 s: a 5 m/s run.
-    expect(isPlausibleSpeed(step(0.00045, 10_000), base, DEFAULT_FILTER_OPTIONS)).toBe(
-      true
-    );
+    expect(
+      isPlausibleSpeed(step(0.00045, 10_000), base, DEFAULT_FILTER_OPTIONS)
+    ).toBe(true);
   });
 
   it('rejects a 5 km teleport 10 seconds later', () => {
-    expect(isPlausibleSpeed(step(0.045, 10_000), base, DEFAULT_FILTER_OPTIONS)).toBe(
-      false
-    );
+    expect(
+      isPlausibleSpeed(step(0.045, 10_000), base, DEFAULT_FILTER_OPTIONS)
+    ).toBe(false);
   });
 
   it('respects the configured maximum', () => {
     // ~150 m in 10 s is 15 m/s: fine for a car, not for a runner profile.
     const cycling = { ...DEFAULT_FILTER_OPTIONS, maxSpeedMetersPerSecond: 12 };
     expect(isPlausibleSpeed(step(0.00135, 10_000), base, cycling)).toBe(false);
-    expect(isPlausibleSpeed(step(0.00135, 10_000), base, DEFAULT_FILTER_OPTIONS)).toBe(
-      true
-    );
+    expect(
+      isPlausibleSpeed(step(0.00135, 10_000), base, DEFAULT_FILTER_OPTIONS)
+    ).toBe(true);
   });
 
   it('rejects movement in zero elapsed time, accepts stillness', () => {
-    expect(isPlausibleSpeed(step(0.00045, 0), base, DEFAULT_FILTER_OPTIONS)).toBe(
-      false
-    );
+    expect(
+      isPlausibleSpeed(step(0.00045, 0), base, DEFAULT_FILTER_OPTIONS)
+    ).toBe(false);
     expect(isPlausibleSpeed(step(0, 0), base, DEFAULT_FILTER_OPTIONS)).toBe(
       true
     );
