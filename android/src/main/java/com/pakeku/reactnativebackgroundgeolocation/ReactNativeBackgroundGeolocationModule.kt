@@ -204,6 +204,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     map.putDouble("speed", if (location.hasSpeed()) location.speed.toDouble() else -1.0)
     map.putDouble("heading", if (location.hasBearing()) location.bearing.toDouble() else -1.0)
     map.putDouble("timestamp", location.time.toDouble())
+    map.putBoolean("isMock", location.isFromMockProvider)
     return map
   }
 

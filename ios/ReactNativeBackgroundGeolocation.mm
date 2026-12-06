@@ -13,6 +13,7 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
 @property (nonatomic, assign) BOOL restored;
 @property (nonatomic, copy, nullable) RCTPromiseResolveBlock pendingResolve;
 @property (nonatomic, copy, nullable) RCTPromiseRejectBlock pendingReject;
+@property (nonatomic, strong, nullable) NSTimer *pendingTimeout;
 @end
 
 @implementation ReactNativeBackgroundGeolocation
@@ -29,6 +30,9 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
     _locationManager.delegate = self;
     _locationManager.allowsBackgroundLocationUpdates = YES;
     _locationManager.pausesLocationUpdatesAutomatically = NO;
+    // This library exists for run/walk tracking; telling iOS the activity
+    // type lets it tune GPS behavior for fitness movement.
+    _locationManager.activityType = CLActivityTypeFitness;
     [self restoreTrackingIfNeeded];
   }
   return _locationManager;
@@ -91,11 +95,16 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   _locationManager.distanceFilter = distanceFilter > 0 ? distanceFilter : 10;
   [_locationManager startUpdatingLocation];
   [_locationManager startMonitoringSignificantLocationChanges];
+  _locationManager.showsBackgroundLocationIndicator = YES;
   self.tracking = YES;
 }
 
 - (NSDictionary *)dictionaryFromLocation:(CLLocation *)location
 {
+  BOOL isMock = NO;
+  if (@available(iOS 15.0, *)) {
+    isMock = location.sourceInformation.isSimulatedBySoftware;
+  }
   return @{
     @"latitude" : @(location.coordinate.latitude),
     @"longitude" : @(location.coordinate.longitude),
@@ -104,7 +113,25 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
     @"speed" : @(location.speed),
     @"heading" : @(location.course),
     @"timestamp" : @([location.timestamp timeIntervalSince1970] * 1000),
+    @"isMock" : @(isMock),
   };
+}
+
+- (void)clearPending
+{
+  [self.pendingTimeout invalidate];
+  self.pendingTimeout = nil;
+  self.pendingResolve = nil;
+  self.pendingReject = nil;
+}
+
+- (void)pendingTimedOut:(NSTimer *)timer
+{
+  if (self.pendingReject != nil) {
+    self.pendingReject(@"E_TIMEOUT", @"Position request timed out", nil);
+  }
+  [self clearPending];
+  [self emitOnError:@{@"code" : @(3), @"message" : @"Position request timed out"}];
 }
 
 - (void)start:(JS::NativeReactNativeBackgroundGeolocation::GeolocationConfig &)config
@@ -122,6 +149,9 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
 
   [manager requestAlwaysAuthorization];
   [manager startUpdatingLocation];
+  // The blue indicator is honest UX: the user can see tracking is live
+  // even when the app is in the background.
+  manager.showsBackgroundLocationIndicator = YES;
   // Significant-change monitoring is the relaunch net: if iOS terminates
   // the app mid-track, this is the service that wakes it again when the
   // user moves, and restoreTrackingIfNeeded resumes the session.
@@ -135,10 +165,10 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
 {
   [self.locationManager stopUpdatingLocation];
   [self.locationManager stopMonitoringSignificantLocationChanges];
+  self.locationManager.showsBackgroundLocationIndicator = NO;
   [self clearPersistedTracking];
   self.tracking = NO;
-  self.pendingResolve = nil;
-  self.pendingReject = nil;
+  [self clearPending];
   resolve(nil);
 }
 
@@ -152,6 +182,14 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   }
   self.pendingResolve = resolve;
   self.pendingReject = reject;
+  // A one-shot request must not hang forever in a tunnel or a dead zone:
+  // after 10 seconds it rejects with a timeout instead.
+  [self.pendingTimeout invalidate];
+  self.pendingTimeout = [NSTimer scheduledTimerWithTimeInterval:10.0
+                                                           target:self
+                                                         selector:@selector(pendingTimedOut:)
+                                                         userInfo:nil
+                                                          repeats:NO];
   [self.locationManager requestLocation];
 }
 
@@ -170,9 +208,9 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   }
   NSDictionary *fix = [self dictionaryFromLocation:location];
   if (self.pendingResolve != nil) {
-    self.pendingResolve(fix);
-    self.pendingResolve = nil;
-    self.pendingReject = nil;
+    RCTPromiseResolveBlock resolve = self.pendingResolve;
+    [self clearPending];
+    resolve(fix);
   }
   if (self.tracking) {
     [self emitOnLocation:fix];
@@ -183,9 +221,9 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
 {
   NSString *message = error.localizedDescription ?: @"Position unavailable";
   if (self.pendingReject != nil) {
-    self.pendingReject(@"E_LOCATION", message, error);
-    self.pendingResolve = nil;
-    self.pendingReject = nil;
+    RCTPromiseRejectBlock reject = self.pendingReject;
+    [self clearPending];
+    reject(@"E_LOCATION", message, error);
   }
   [self emitOnError:@{@"code" : @(2), @"message" : message}];
 }
@@ -198,9 +236,9 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
     [self clearPersistedTracking];
     self.tracking = NO;
     if (self.pendingReject != nil) {
-      self.pendingReject(@"E_PERMISSION", @"Location permission not granted", nil);
-      self.pendingResolve = nil;
-      self.pendingReject = nil;
+      RCTPromiseRejectBlock reject = self.pendingReject;
+      [self clearPending];
+      reject(@"E_PERMISSION", @"Location permission not granted", nil);
     }
     [self emitOnError:@{@"code" : @(1), @"message" : @"Location permission not granted"}];
   }

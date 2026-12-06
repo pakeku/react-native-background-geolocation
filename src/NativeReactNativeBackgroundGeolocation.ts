@@ -54,6 +54,12 @@ export type LocationFix = {
   heading: number;
   /** Milliseconds since the Unix epoch, as reported by the OS. */
   timestamp: number;
+  /**
+   * True when the OS believes this fix was simulated (mock location on
+   * Android, a software simulator on iOS) rather than measured.
+   * Optional: older engines may not report it.
+   */
+  isMock?: boolean;
 };
 
 export type GeolocationError = {
