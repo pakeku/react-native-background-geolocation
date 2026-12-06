@@ -1,5 +1,5 @@
 {
-  "name": "@nobody/react-native-background-geolocation-example",
+  "name": "@nobody-os/react-native-background-geolocation-example",
   "version": "0.0.1",
   "private": true,
   "scripts": {
