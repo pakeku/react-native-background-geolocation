@@ -20,6 +20,8 @@ export {
   hasAcceptableAccuracy,
   isChronological,
   isFarEnough,
+  isValidCoordinate,
+  isPlausibleSpeed,
   DEFAULT_FILTER_OPTIONS,
   type FilterOptions,
   type FixLike,

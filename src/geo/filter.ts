@@ -11,11 +11,20 @@ export type FilterOptions = {
   maxAccuracyMeters: number;
   /** Fixes closer than this to the last accepted fix, in meters, are dropped. */
   minDistanceMeters: number;
+  /**
+   * Fixes implying a faster speed than this from the last accepted fix
+   * are teleports (GPS glitches), not movement, and are dropped. When
+   * omitted, the default of 60 m/s applies: far above any human
+   * locomotion. Optional because consumers routinely pass partial
+   * option objects; every rule falls back to its documented default.
+   */
+  maxSpeedMetersPerSecond?: number;
 };
 
 export const DEFAULT_FILTER_OPTIONS: FilterOptions = {
   maxAccuracyMeters: 50,
   minDistanceMeters: 5,
+  maxSpeedMetersPerSecond: 60,
 };
 
 export type FixLike = Coordinate & {
@@ -29,6 +38,42 @@ export function hasAcceptableAccuracy(
   options: FilterOptions
 ): boolean {
   return fix.accuracy >= 0 && fix.accuracy <= options.maxAccuracyMeters;
+}
+
+/** True when the coordinates are finite and within legal ranges. */
+export function isValidCoordinate(fix: FixLike): boolean {
+  return (
+    Number.isFinite(fix.latitude) &&
+    Number.isFinite(fix.longitude) &&
+    Math.abs(fix.latitude) <= 90 &&
+    Math.abs(fix.longitude) <= 180
+  );
+}
+
+/**
+ * True when reaching this fix from the last accepted one does not
+ * require moving faster than the configured maximum. A GPS glitch can
+ * report a position kilometers away for one fix; without this rule the
+ * track would absorb the whole out-and-back as distance.
+ */
+export function isPlausibleSpeed(
+  fix: FixLike,
+  last: FixLike | undefined,
+  options: FilterOptions
+): boolean {
+  if (!last) {
+    return true;
+  }
+  const distance = haversineMeters(last, fix);
+  const elapsedSeconds = (fix.timestamp - last.timestamp) / 1000;
+  if (elapsedSeconds <= 0) {
+    return distance === 0;
+  }
+  const maxSpeed =
+    options.maxSpeedMetersPerSecond ??
+    DEFAULT_FILTER_OPTIONS.maxSpeedMetersPerSecond ??
+    60;
+  return distance / elapsedSeconds <= maxSpeed;
 }
 
 /** True when the fix is newer than the last accepted one (no time travel). */
@@ -55,8 +100,10 @@ export function shouldAcceptFix(
   options: FilterOptions = DEFAULT_FILTER_OPTIONS
 ): boolean {
   return (
+    isValidCoordinate(fix) &&
     hasAcceptableAccuracy(fix, options) &&
     isChronological(fix, last) &&
+    isPlausibleSpeed(fix, last, options) &&
     isFarEnough(fix, last, options)
   );
 }
