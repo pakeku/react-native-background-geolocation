@@ -1,10 +1,13 @@
 name: Publish to npm
 
-# Publishes the package to npm via Trusted Publishing (OIDC) — no NPM_TOKEN.
-# The package on npmjs.com is configured with this repository + this exact
-# workflow filename (publish.yml) as its trusted publisher.
-# Runs only when a GitHub Release is published, or on manual dispatch.
+# Auto-publish on push to main once tests pass. Publishes only when the
+# version in package.json is not already on npm, so ordinary commits are
+# safe: bump the version to ship a release. Auth is the NPM_TOKEN secret
+# (granular token, read+write, bypass-2FA) until the package exists and a
+# Trusted Publisher (OIDC) can take over.
 on:
+  push:
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
@@ -14,12 +17,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Lint and typecheck
+        run: |
+          yarn lint
+          yarn typecheck
+
+      - name: Unit tests
+        run: yarn test
+
+      - name: Build package
+        run: yarn prepare
+
   publish:
+    needs: test
     runs-on: ubuntu-latest
 
     permissions:
       contents: read
-      id-token: write # required for npm Trusted Publishing (OIDC)
+      id-token: write # provenance attestation
 
     steps:
       - name: Checkout
@@ -34,11 +58,25 @@ jobs:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Ensure npm supports Trusted Publishing
-        run: npm install -g npm@latest
+      - name: Check whether this version is already published
+        id: check
+        run: |
+          PKG=$(node -p "require('./package.json').name")
+          VER=$(node -p "require('./package.json').version")
+          echo "Package: $PKG@$VER"
+          if npm view "$PKG@$VER" version >/dev/null 2>&1; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "Already on npm, skipping publish."
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Build package
+        if: steps.check.outputs.already_published == 'false'
         run: yarn prepare
 
       - name: Publish to npm
+        if: steps.check.outputs.already_published == 'false'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --access public --provenance
