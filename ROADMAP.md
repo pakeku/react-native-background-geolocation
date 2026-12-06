@@ -51,7 +51,8 @@ The release that makes tracking trustworthy on real phones.
   elevation gain — computed in the TypeScript layer on top of
   `TrackRecorder`.
 - **Mock-location detection** surfaced on each fix where the platform
-  provides it.
+  provides it. *(Shipped early in v0.1.5 as the `isMock` flag on every
+  fix: Android `isFromMockProvider`, iOS `sourceInformation`.)*
 
 ## Testing strategy
 
@@ -60,8 +61,12 @@ The release that makes tracking trustworthy on real phones.
   silently again (learned the hard way on Dec 6, 2026).
 - **JS API contract tests** for the public surface: subscription
   cleanup, start/stop idempotency, error propagation through `onError`.
+  *(First pass shipped in v0.1.5: delegation, config pass-through,
+  rejection propagation, and listener subscription contracts.)*
 - **Filter edge cases**: teleport jumps, out-of-order timestamps, GPS
   drift while stationary, antimeridian crossings.
+  *(Boundary pass shipped in v0.1.5: accuracy and distance thresholds,
+  NaN accuracy, timestamp ties, zero-option configurations.)*
 - **Android emulator smoke test**: same idea as iOS, scheduled rather
   than per-push if runtime demands it.
 
