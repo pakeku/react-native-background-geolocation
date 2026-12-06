@@ -24,6 +24,9 @@ The release that makes tracking trustworthy on real phones.
   config options.)*
 - **iOS state restoration**: if the system terminates the app mid-track,
   relaunch and resume the session instead of losing it.
+  *(Shipped early in v0.1.4: tracking intent and config persist across
+  termination, significant-change monitoring relaunches the app, and the
+  session resumes on bridge startup. Requires "Always" authorization.)*
 - **Android Fused Location Provider** as an opt-in alternative engine,
   keeping the platform `LocationManager` default dependency-free.
 
