@@ -28,6 +28,8 @@ export {
   TrackRecorder,
   type TrackFix,
   type Split,
+  type TrackSegment,
+  type TripSummary,
   type RecorderOptions,
 } from './geo/recorder';
 
