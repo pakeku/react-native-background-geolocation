@@ -1,5 +1,5 @@
 {
-  "name": "@nobody/react-native-background-geolocation",
+  "name": "@nobody-os/react-native-background-geolocation",
   "version": "0.1.1",
   "description": "Open-source background geolocation for React Native: continuous background location tracking for iOS and Android, MIT licensed.",
   "main": "./lib/module/index.js",
@@ -32,7 +32,7 @@
     "!**/.*"
   ],
   "scripts": {
-    "example": "yarn workspace @nobody/react-native-background-geolocation-example",
+    "example": "yarn workspace @nobody-os/react-native-background-geolocation-example",
     "clean": "del-cli android/build example/android/build example/android/app/build example/ios/build lib",
     "prepare": "bob build",
     "typecheck": "tsc",

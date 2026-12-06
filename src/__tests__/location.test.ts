@@ -1,4 +1,4 @@
-// First Jest tests for @nobody/react-native-background-geolocation.
+// First Jest tests for @nobody-os/react-native-background-geolocation.
 // Run with `yarn test` once jest + @types/jest are added (see
 // docs/airport-session.md). Pure functions only: no phone, no emulator.
 

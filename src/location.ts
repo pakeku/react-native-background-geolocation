@@ -1,4 +1,4 @@
-// Pure location math for @nobody/react-native-background-geolocation.
+// Pure location math for @nobody-os/react-native-background-geolocation.
 //
 // No React Native imports here on purpose: these are pure functions, so they
 // are testable with Jest on any machine (including Windows, no phone, no

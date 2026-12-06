@@ -10,7 +10,7 @@ import {
 import BackgroundGeolocation, {
   TrackRecorder,
   type LocationFix,
-} from '@nobody/react-native-background-geolocation';
+} from '@nobody-os/react-native-background-geolocation';
 
 async function ensureAndroidPermission(): Promise<boolean> {
   if (Platform.OS !== 'android') {

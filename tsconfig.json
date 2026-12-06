@@ -2,7 +2,7 @@
   "compilerOptions": {
     "rootDir": ".",
     "paths": {
-      "@nobody/react-native-background-geolocation": [
+      "@nobody-os/react-native-background-geolocation": [
         "./src/index"
       ],
       "react-native/Libraries/Types/CodegenTypes": [
