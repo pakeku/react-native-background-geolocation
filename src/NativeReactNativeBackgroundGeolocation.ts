@@ -1,0 +1,73 @@
+import { TurboModuleRegistry, type TurboModule } from 'react-native';
+import type { EventEmitter } from 'react-native/Libraries/Types/CodegenTypes';
+
+/**
+ * Codegen spec for the ReactNativeBackgroundGeolocation TurboModule.
+ *
+ * This file is the contract between TypeScript and the native engines.
+ * React Native's codegen generates the Kotlin and Objective-C++ bindings
+ * from the types declared here, so every public type must stay
+ * codegen-compatible (plain object type aliases, no interfaces for data).
+ */
+
+export type GeolocationConfig = {
+  /**
+   * Accuracy profile: 'high' (GPS, for run/walk tracking),
+   * 'balanced' (default), or 'low' (network/cell, battery-sipping).
+   */
+  desiredAccuracy?: string;
+  /** Minimum distance in meters between fixes. Default 10. */
+  distanceFilter?: number;
+  /** Android: desired interval in milliseconds between fixes. Default 5000. */
+  interval?: number;
+  /** Android: fastest interval in milliseconds the app will accept. Default 2000. */
+  fastestInterval?: number;
+  /**
+   * Minutes of detected stillness after which tracking pauses itself
+   * (stop detection). Set to 0 to disable. Default 5.
+   */
+  stopTimeout?: number;
+  /** Verbose native logging while developing. Default false. */
+  debug?: boolean;
+};
+
+export type LocationFix = {
+  latitude: number;
+  longitude: number;
+  /** Horizontal accuracy in meters (radius of uncertainty). */
+  accuracy: number;
+  /** Altitude in meters above sea level, or -1 when unavailable. */
+  altitude: number;
+  /** Speed in meters per second, or -1 when unavailable. */
+  speed: number;
+  /** Heading in degrees clockwise from north, or -1 when unavailable. */
+  heading: number;
+  /** Milliseconds since the Unix epoch, as reported by the OS. */
+  timestamp: number;
+};
+
+export type GeolocationError = {
+  /** 1 = permission denied, 2 = position unavailable, 3 = timeout. */
+  code: number;
+  message: string;
+};
+
+export interface Spec extends TurboModule {
+  /** Start background tracking with the given configuration. */
+  start(config: GeolocationConfig): Promise<void>;
+  /** Stop tracking and release native resources. */
+  stop(): Promise<void>;
+  /** One-shot position query: ask the OS where the device is right now. */
+  getCurrentPosition(): Promise<LocationFix>;
+  /** Whether native tracking is currently running. */
+  isTracking(): Promise<boolean>;
+
+  /** Fires for every accepted fix while tracking. */
+  readonly onLocation: EventEmitter<LocationFix>;
+  /** Fires when the native engine reports an error. */
+  readonly onError: EventEmitter<GeolocationError>;
+}
+
+export default TurboModuleRegistry.getEnforcing<Spec>(
+  'ReactNativeBackgroundGeolocation'
+);
