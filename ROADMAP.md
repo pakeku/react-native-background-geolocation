@@ -1,0 +1,70 @@
+# Roadmap
+
+`@nobody-os/react-native-background-geolocation` is a free, MIT-licensed
+background geolocation library for React Native: no license key, no
+paywall, no phone-home. This roadmap is the public plan. Work is tracked
+in GitHub issues; versions below are targets, not promises.
+
+## Shipped
+
+- **v0.1.x** — TurboModule core (new architecture): `start`, `stop`,
+  `getCurrentPosition`, `isTracking`, `onLocation` / `onError` events.
+  Android via platform `LocationManager` (no Play Services dependency),
+  iOS via `CLLocationManager`. Pure TypeScript layer: haversine math,
+  fix filtering, and a `TrackRecorder`. Jest suite, CI on every push,
+  automatic npm publishing with provenance.
+
+## v0.2 — Survive the background
+
+The release that makes tracking trustworthy on real phones.
+
+- **Android foreground service** with a persistent notification, so a
+  long pocketed run is not throttled or killed by the OS.
+- **iOS state restoration**: if the system terminates the app mid-track,
+  relaunch and resume the session instead of losing it.
+- **Android Fused Location Provider** as an opt-in alternative engine,
+  keeping the platform `LocationManager` default dependency-free.
+
+## v0.3 — Battery and offline
+
+- **Activity-aware adaptive sampling**: widen intervals and relax
+  accuracy when the device is still, tighten them in motion.
+- **Offline queue**: persist fixes locally when there is no network and
+  deliver them in batches when connectivity returns.
+
+## v0.4 — Places
+
+- **Geofencing**: region enter/exit events on iOS (`CLCircularRegion`)
+  and Android (Geofencing API), exposed through the same event pattern
+  as location fixes. This is a headline feature other libraries paywall.
+
+## Pure-layer intelligence (any release)
+
+- **Pause detection**: a stop longer than a configurable threshold ends
+  the current trip segment.
+- **Trip summaries**: distance, duration, moving time, average pace,
+  elevation gain — computed in the TypeScript layer on top of
+  `TrackRecorder`.
+- **Mock-location detection** surfaced on each fix where the platform
+  provides it.
+
+## Testing strategy
+
+- **Launch smoke test in CI**: the example app is built for the iOS
+  Simulator and launched on every push. A launch crash can never ship
+  silently again (learned the hard way on Dec 6, 2026).
+- **JS API contract tests** for the public surface: subscription
+  cleanup, start/stop idempotency, error propagation through `onError`.
+- **Filter edge cases**: teleport jumps, out-of-order timestamps, GPS
+  drift while stationary, antimeridian crossings.
+- **Android emulator smoke test**: same idea as iOS, scheduled rather
+  than per-push if runtime demands it.
+
+## Documentation
+
+- **Permissions guide**: "Always" vs "While Using" on iOS, background
+  location permission on Android — what survives a force-close, what
+  survives a reboot, and what to ask the user for, written from real
+  integration experience.
+- A complete API reference table in the README, kept in sync with the
+  TypeScript types.
