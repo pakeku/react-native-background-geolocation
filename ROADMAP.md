@@ -69,7 +69,11 @@ The release that makes tracking trustworthy on real phones.
 - **Filter edge cases**: teleport jumps, out-of-order timestamps, GPS
   drift while stationary, antimeridian crossings.
   *(Boundary pass shipped in v0.1.5: accuracy and distance thresholds,
-  NaN accuracy, timestamp ties, zero-option configurations.)*
+  NaN accuracy, timestamp ties, zero-option configurations. Teleport
+  rejection shipped in v0.1.7: a plausible-speed rule plus coordinate
+  validity in `shouldAcceptFix`, so a glitch fix kilometers away no
+  longer corrupts the recorded distance. Antimeridian crossings
+  remain.)*
 - **Android emulator smoke test**: same idea as iOS, scheduled rather
   than per-push if runtime demands it.
 
