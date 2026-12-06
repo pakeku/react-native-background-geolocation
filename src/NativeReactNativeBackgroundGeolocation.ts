@@ -29,6 +29,16 @@ export type GeolocationConfig = {
   stopTimeout?: number;
   /** Verbose native logging while developing. Default false. */
   debug?: boolean;
+  /**
+   * Android: title of the persistent notification shown while the
+   * foreground tracking service runs. Default 'Location tracking active'.
+   */
+  notificationTitle?: string;
+  /**
+   * Android: body text of the persistent foreground-service notification.
+   * Default 'Your location is being recorded.'
+   */
+  notificationText?: string;
 };
 
 export type LocationFix = {
