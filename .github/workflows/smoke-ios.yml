@@ -1,12 +1,20 @@
 name: Smoke iOS
 
-# Manual diagnostic: build the example app for the iOS Simulator (Release,
-# JS bundle embedded, same configuration as the TestFlight build), launch it,
-# and capture the console/system log so an uncaught NSException's name and
-# reason show up in plain text. Crash .ips files strip that message; this
-# workflow exists to recover it.
+# Build the example app for the iOS Simulator (Release, JS bundle embedded,
+# same configuration as the TestFlight build), launch it, and capture the
+# console/system log so an uncaught NSException's name and reason show up
+# in plain text. Crash .ips files strip that message; this workflow exists
+# to recover it. Runs on every push that touches iOS or JS sources, and on
+# demand as a diagnostic.
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'src/**'
+      - 'example/**'
+      - '.github/workflows/smoke-ios.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
