@@ -1,4 +1,3 @@
-import { NativeEventEmitter, type EmitterSubscription } from 'react-native';
 import NativeBackgroundGeolocation, {
   type GeolocationConfig,
   type GeolocationError,
@@ -32,18 +31,9 @@ export {
   type RecorderOptions,
 } from './geo/recorder';
 
-const eventEmitter = new NativeEventEmitter(
-  NativeBackgroundGeolocation as never
-);
-
-type RawListener = (...args: readonly Object[]) => unknown;
-
-function addTypedListener<T>(
-  event: string,
-  listener: (event: T) => void
-): EmitterSubscription {
-  return eventEmitter.addListener(event, listener as unknown as RawListener);
-}
+type ListenerSubscription = ReturnType<
+  typeof NativeBackgroundGeolocation.onLocation
+>;
 
 /**
  * Start background location tracking.
@@ -74,18 +64,25 @@ export function isTracking(): Promise<boolean> {
   return NativeBackgroundGeolocation.isTracking();
 }
 
-/** Subscribe to fixes while tracking. Returns a subscription to remove. */
+/**
+ * Subscribe to fixes while tracking. Returns a subscription to remove.
+ *
+ * With codegen EventEmitter properties, the spec property itself is the
+ * subscribe function. Do NOT route this through NativeEventEmitter: its
+ * legacy addListener call throws inside the new-architecture TurboModule
+ * invocation layer and aborts the app (found the hard way, build 7).
+ */
 export function addLocationListener(
   listener: (fix: LocationFix) => void
-): EmitterSubscription {
-  return addTypedListener('onLocation', listener);
+): ListenerSubscription {
+  return NativeBackgroundGeolocation.onLocation(listener);
 }
 
 /** Subscribe to native engine errors. Returns a subscription to remove. */
 export function addErrorListener(
   listener: (error: GeolocationError) => void
-): EmitterSubscription {
-  return addTypedListener('onError', listener);
+): ListenerSubscription {
+  return NativeBackgroundGeolocation.onError(listener);
 }
 
 export default {
