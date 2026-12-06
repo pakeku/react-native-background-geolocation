@@ -1,4 +1,4 @@
-# @pakeku/react-native-background-geolocation
+# @nobody/react-native-background-geolocation
 
 Open-source background geolocation for React Native: continuous background
 location tracking for iOS and Android, MIT licensed.
@@ -27,9 +27,9 @@ v0.1: the contract, the engines, and the brains.
 ## Installation
 
 ```sh
-npm install @pakeku/react-native-background-geolocation
+npm install @nobody/react-native-background-geolocation
 # or
-yarn add @pakeku/react-native-background-geolocation
+yarn add @nobody/react-native-background-geolocation
 ```
 
 ### Permissions
@@ -49,7 +49,7 @@ Your app owns the permission prompts; the library owns the tracking.
 ```ts
 import BackgroundGeolocation, {
   TrackRecorder,
-} from '@pakeku/react-native-background-geolocation';
+} from '@nobody/react-native-background-geolocation';
 
 const recorder = new TrackRecorder();
 
