@@ -32,6 +32,13 @@ export {
   type TripSummary,
   type RecorderOptions,
 } from './geo/recorder';
+export {
+  OfflineFixQueue,
+  type QueueStorage,
+  type OfflineQueueOptions,
+  type FlushResult,
+  type BatchSender,
+} from './geo/offline-queue';
 
 type ListenerSubscription = ReturnType<
   typeof NativeBackgroundGeolocation.onLocation
