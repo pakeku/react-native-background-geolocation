@@ -20,6 +20,8 @@ The release that makes tracking trustworthy on real phones.
 
 - **Android foreground service** with a persistent notification, so a
   long pocketed run is not throttled or killed by the OS.
+  *(Shipped early in v0.1.3, with `notificationTitle` / `notificationText`
+  config options.)*
 - **iOS state restoration**: if the system terminates the app mid-track,
   relaunch and resume the session instead of losing it.
 - **Android Fused Location Provider** as an opt-in alternative engine,

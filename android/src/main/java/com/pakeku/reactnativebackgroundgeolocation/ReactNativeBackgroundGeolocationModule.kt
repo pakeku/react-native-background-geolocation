@@ -2,9 +2,11 @@ package com.pakeku.reactnativebackgroundgeolocation
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import com.facebook.react.bridge.Arguments
@@ -16,11 +18,13 @@ import com.facebook.react.bridge.WritableMap
 /**
  * Android engine for the background geolocation module.
  *
- * v0.1 uses the platform LocationManager (no Play Services dependency).
- * Fixes are pushed to JS through the codegen event emitters
+ * Uses the platform LocationManager (no Play Services dependency).
+ * Continuous tracking runs inside [LocationForegroundService] so it
+ * survives the app being swiped away; the service hands fixes back here
+ * and they are pushed to JS through the codegen event emitters
  * (emitOnLocation / emitOnError) declared in the TurboModule spec.
- * A foreground service so tracking survives the app being swiped away
- * is the headline v0.2 item; see the README roadmap.
+ * One-shot getCurrentPosition requests subscribe directly from the
+ * module, since they do not need the service's durability.
  */
 class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationContext) :
   NativeReactNativeBackgroundGeolocationSpec(reactContext), LocationListener {
@@ -34,42 +38,72 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
   private var pendingPromise: Promise? = null
   private var singleShot = false
 
-  @SuppressLint("MissingPermission")
   override fun start(config: ReadableMap, promise: Promise) {
     val manager = locationManager
     if (manager == null) {
       promise.reject("E_UNAVAILABLE", "LocationManager is not available on this device")
       return
     }
-    val provider = pickProvider(manager, config)
-    if (provider == null) {
+    val accuracy =
+      if (config.hasKey("desiredAccuracy")) config.getString("desiredAccuracy") else null
+    if (pickProvider(manager, accuracy) == null) {
       promise.reject("E_UNAVAILABLE", "No location provider is enabled")
       return
     }
-    val intervalMs =
-      if (config.hasKey("interval")) config.getDouble("interval").toLong() else 5_000L
-    val distanceFilter =
-      if (config.hasKey("distanceFilter")) config.getDouble("distanceFilter").toFloat() else 10f
-    try {
-      manager.requestLocationUpdates(
-        provider,
-        intervalMs,
-        distanceFilter,
-        this,
-        Looper.getMainLooper(),
+
+    LocationForegroundService.fixListener = { location -> handleFix(location) }
+    LocationForegroundService.errorListener = { code, message -> emitError(code, message) }
+
+    val intent = Intent(reactApplicationContext, LocationForegroundService::class.java).apply {
+      putExtra(
+        LocationForegroundService.EXTRA_INTERVAL_MS,
+        if (config.hasKey("interval")) config.getDouble("interval").toLong() else 5_000L,
       )
+      putExtra(
+        LocationForegroundService.EXTRA_DISTANCE_FILTER,
+        if (config.hasKey("distanceFilter")) config.getDouble("distanceFilter").toFloat() else 10f,
+      )
+      putExtra(LocationForegroundService.EXTRA_DESIRED_ACCURACY, accuracy)
+      if (config.hasKey("notificationTitle")) {
+        putExtra(
+          LocationForegroundService.EXTRA_NOTIFICATION_TITLE,
+          config.getString("notificationTitle"),
+        )
+      }
+      if (config.hasKey("notificationText")) {
+        putExtra(
+          LocationForegroundService.EXTRA_NOTIFICATION_TEXT,
+          config.getString("notificationText"),
+        )
+      }
+    }
+    return try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        reactApplicationContext.startForegroundService(intent)
+      } else {
+        reactApplicationContext.startService(intent)
+      }
       tracking = true
       promise.resolve(null)
     } catch (e: SecurityException) {
+      LocationForegroundService.fixListener = null
+      LocationForegroundService.errorListener = null
       emitError(1, "Location permission not granted")
       promise.reject("E_PERMISSION", "Location permission not granted", e)
     }
   }
 
   override fun stop(promise: Promise) {
-    locationManager?.removeUpdates(this)
+    reactApplicationContext.stopService(
+      Intent(reactApplicationContext, LocationForegroundService::class.java)
+    )
+    LocationForegroundService.fixListener = null
+    LocationForegroundService.errorListener = null
+    if (singleShot) {
+      locationManager?.removeUpdates(this)
+      singleShot = false
+    }
     tracking = false
-    singleShot = false
     pendingPromise = null
     promise.resolve(null)
   }
@@ -103,18 +137,32 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
   }
 
   override fun isTracking(promise: Promise) {
-    promise.resolve(tracking)
+    promise.resolve(tracking || LocationForegroundService.running)
   }
 
   override fun onLocationChanged(location: Location) {
+    // Module-level subscription: single-shot requests only.
     val map = fixToMap(location)
     pendingPromise?.let {
       it.resolve(map)
       pendingPromise = null
-      if (singleShot && !tracking) {
+    }
+    if (singleShot && !tracking) {
+      locationManager?.removeUpdates(this)
+    }
+    singleShot = false
+  }
+
+  /** Fixes arriving from the foreground service while tracking. */
+  private fun handleFix(location: Location) {
+    val map = fixToMap(location)
+    pendingPromise?.let {
+      it.resolve(map)
+      pendingPromise = null
+      if (singleShot) {
         locationManager?.removeUpdates(this)
+        singleShot = false
       }
-      singleShot = false
     }
     if (tracking) {
       emitOnLocation(map)
@@ -131,26 +179,14 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
   override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
 
   override fun invalidate() {
+    reactApplicationContext.stopService(
+      Intent(reactApplicationContext, LocationForegroundService::class.java)
+    )
+    LocationForegroundService.fixListener = null
+    LocationForegroundService.errorListener = null
     locationManager?.removeUpdates(this)
     tracking = false
     super.invalidate()
-  }
-
-  private fun pickProvider(manager: LocationManager, config: ReadableMap?): String? {
-    val accuracy = config?.let { if (it.hasKey("desiredAccuracy")) it.getString("desiredAccuracy") else null }
-    val preferred =
-      if (accuracy == "low") LocationManager.NETWORK_PROVIDER else LocationManager.GPS_PROVIDER
-    val fallback =
-      if (preferred == LocationManager.GPS_PROVIDER) {
-        LocationManager.NETWORK_PROVIDER
-      } else {
-        LocationManager.GPS_PROVIDER
-      }
-    return when {
-      manager.isProviderEnabled(preferred) -> preferred
-      manager.isProviderEnabled(fallback) -> fallback
-      else -> null
-    }
   }
 
   private fun lastKnownFix(manager: LocationManager): Location? {
