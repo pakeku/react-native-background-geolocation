@@ -1,0 +1,110 @@
+name: Smoke iOS
+
+# Manual diagnostic: build the example app for the iOS Simulator (Release,
+# JS bundle embedded, same configuration as the TestFlight build), launch it,
+# and capture the console/system log so an uncaught NSException's name and
+# reason show up in plain text. Crash .ips files strip that message; this
+# workflow exists to recover it.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-ios:
+    runs-on: macos-latest
+
+    env:
+      XCODE_VERSION: 26
+      RCT_USE_RN_DEP: 1
+      RCT_USE_PREBUILT_RNCORE: 1
+      BUNDLE_ID: pakeku.reactnativebackgroundgeolocation.example
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Use appropriate Xcode version
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+
+      - name: Install cocoapods
+        run: |
+          cd example
+          bundle install
+          bundle exec pod install --project-directory=ios
+
+      - name: Build example for iOS Simulator (Release)
+        run: |
+          cd example/ios
+          xcodebuild \
+            -workspace ReactNativeBackgroundGeolocationExample.xcworkspace \
+            -scheme ReactNativeBackgroundGeolocationExample \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$GITHUB_WORKSPACE/build/smoke" \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee "$GITHUB_WORKSPACE/build-xcode.log" | tail -20
+
+      - name: Boot simulator and install app
+        run: |
+          APP_PATH=$(find "$GITHUB_WORKSPACE/build/smoke/Build/Products/Release-iphonesimulator" -maxdepth 1 -name "*.app" | head -1)
+          echo "App: $APP_PATH"
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          data = json.load(sys.stdin)
+          for runtime, devices in data['devices'].items():
+              if 'iOS' not in runtime:
+                  continue
+              for d in devices:
+                  if 'iPhone' in d['name'] and d.get('isAvailable', True):
+                      print(d['udid'])
+                      sys.exit(0)
+          sys.exit(1)
+          ")
+          echo "Simulator: $UDID"
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP_PATH"
+
+      - name: Launch app and capture logs
+        run: |
+          set +e
+          xcrun simctl launch --console "$SIM_UDID" "$BUNDLE_ID" > launch.log 2>&1 &
+          LAUNCH_PID=$!
+          # The launch crash (if any) happens within the first seconds; give
+          # the app time to run, then stop the console attachment either way.
+          for i in $(seq 1 30); do
+            if ! kill -0 $LAUNCH_PID 2>/dev/null; then break; fi
+            sleep 2
+          done
+          xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null
+          kill $LAUNCH_PID 2>/dev/null
+          wait $LAUNCH_PID 2>/dev/null
+          echo "===== launch.log ====="
+          cat launch.log
+          xcrun simctl spawn "$SIM_UDID" log show --last 5m --style compact \
+            --predicate 'process CONTAINS "GeolocationExample"' > simlog.log 2>&1
+          echo "===== simlog.log (filtered) ====="
+          grep -i -E "exception|terminating|fatal|abort|assert" simlog.log | head -40
+          ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -5
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-ios-logs
+          path: |
+            launch.log
+            simlog.log
+            build-xcode.log
+          if-no-files-found: ignore
