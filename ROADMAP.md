@@ -36,6 +36,9 @@ The release that makes tracking trustworthy on real phones.
   accuracy when the device is still, tighten them in motion.
 - **Offline queue**: persist fixes locally when there is no network and
   deliver them in batches when connectivity returns.
+  *(Core shipped early in v0.1.6: `OfflineFixQueue` in the TypeScript
+  layer, with a caller-supplied storage adapter, oldest-first batch
+  flush, and failure-safe persistence.)*
 
 ## v0.4 — Places
 

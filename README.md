@@ -130,6 +130,27 @@ Plus the pure layer, exported from the same package: `haversineMeters`,
 `totalDistanceMeters`, `filterByAccuracy`, `shouldAcceptFix`,
 `TrackRecorder`, and their types.
 
+### Offline queue
+
+Tracking does not stop where coverage does. `OfflineFixQueue` holds
+fixes through a storage adapter your app supplies (AsyncStorage, MMKV,
+a file) and delivers them oldest-first in batches when a sender
+succeeds:
+
+```ts
+import { OfflineFixQueue } from '@nobody-os/react-native-background-geolocation';
+
+const queue = new OfflineFixQueue({ storage: myStorageAdapter });
+await queue.init(); // restores any backlog from before a restart
+await queue.enqueue(fix); // per accepted fix, online or not
+const { sentCount, remainingCount } = await queue.flush((batch) =>
+  api.postFixes(batch)
+);
+```
+
+A batch leaves the queue only after the sender accepts it; a failure
+keeps everything unsent, persisted, ready for the next attempt.
+
 ## Roadmap
 
 The full plan lives in [ROADMAP.md](ROADMAP.md) and in the issue
