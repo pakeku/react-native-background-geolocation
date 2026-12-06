@@ -91,14 +91,16 @@ Plus the pure layer, exported from the same package: `haversineMeters`,
 
 ## Roadmap
 
-- **v0.2:** Android foreground service, so tracking survives the app being
-  swiped away, with a configurable notification.
-- **v0.2:** FusedLocationProvider engine option on Android.
-- **v0.3:** Activity-aware sampling (still / walking / running) and stop
-  detection driving the native engines, for battery life.
-- **v0.3:** Offline fix queue with batch sync hooks.
-- Geofencing, GPX import/export helpers, and a MapLibre-based example
-  with live route drawing.
+The full plan lives in [ROADMAP.md](ROADMAP.md) and in the issue
+tracker. The short version:
+
+- **v0.2:** Android foreground service and iOS state restoration, so
+  tracking survives the app being swiped away or terminated.
+- **v0.3:** Activity-aware sampling and an offline fix queue with batch
+  sync, for battery life and reliability.
+- **v0.4:** Geofencing events, free like everything else here.
+- Geofencing aside: GPX import/export helpers and a MapLibre-based
+  example with live route drawing are also on the list.
 
 ## Development
 
