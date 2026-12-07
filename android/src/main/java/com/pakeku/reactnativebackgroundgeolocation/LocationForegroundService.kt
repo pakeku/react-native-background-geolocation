@@ -13,6 +13,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 
@@ -31,6 +32,19 @@ class LocationForegroundService : Service(), LocationListener {
 
   private var locationManager: LocationManager? = null
   private var motionDetector: MotionDetector? = null
+
+  // Stop detection state (the native half of the MotionGate policy in
+  // src/geo/gating.ts). The MotionDetector keeps running while the
+  // gate is closed; only the GPS subscription stops, which is where
+  // the battery goes. The service itself stays alive throughout.
+  private val gateHandler = Handler(Looper.getMainLooper())
+  private var gateRunnable: Runnable? = null
+  private var stopTimeoutMs = 0L
+  private var gatePaused = false
+  private var stillSinceMs: Long? = null
+  private var activeProvider: String? = null
+  private var activeIntervalMs = 5_000L
+  private var activeDistanceFilter = 10f
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -59,6 +73,13 @@ class LocationForegroundService : Service(), LocationListener {
     }
     val intervalMs = intent?.getLongExtra(EXTRA_INTERVAL_MS, 5_000L) ?: 5_000L
     val distanceFilter = intent?.getFloatExtra(EXTRA_DISTANCE_FILTER, 10f) ?: 10f
+    stopTimeoutMs =
+      intent?.getLongExtra(EXTRA_STOP_TIMEOUT_MS, DEFAULT_STOP_TIMEOUT_MS)
+        ?: DEFAULT_STOP_TIMEOUT_MS
+    activeProvider = provider
+    activeIntervalMs = intervalMs
+    activeDistanceFilter = distanceFilter
+    resetGate()
     return try {
       manager.requestLocationUpdates(
         provider,
@@ -70,6 +91,7 @@ class LocationForegroundService : Service(), LocationListener {
       running = true
       motionDetector = MotionDetector(this) { activity, confidence, timestampMs ->
         motionListener?.invoke(activity, confidence, timestampMs)
+        handleGateMotion(activity, timestampMs)
       }.also { it.start() }
       START_STICKY
     } catch (e: SecurityException) {
@@ -79,7 +101,83 @@ class LocationForegroundService : Service(), LocationListener {
     }
   }
 
+  /**
+   * Feeds a motion classification into the stop-detection gate.
+   * Mirrors MotionGate: 'still' starts (never restarts) the clock,
+   * any real movement resets it and reopens a closed gate at once,
+   * and 'unknown' is inert — it neither pauses nor resumes.
+   */
+  private fun handleGateMotion(activity: String, timestampMs: Long) {
+    if (stopTimeoutMs <= 0L) {
+      return
+    }
+    when (activity) {
+      "still" -> {
+        if (gatePaused || stillSinceMs != null) {
+          return
+        }
+        stillSinceMs = timestampMs
+        val elapsed = System.currentTimeMillis() - timestampMs
+        val remaining = (stopTimeoutMs - elapsed).coerceAtLeast(0L)
+        val runnable = Runnable { pauseRecordingForStillness() }
+        gateRunnable = runnable
+        gateHandler.postDelayed(runnable, remaining)
+      }
+      "unknown" -> Unit
+      else -> {
+        cancelGateTimer()
+        stillSinceMs = null
+        if (gatePaused) {
+          resumeRecordingAfterStillness()
+        }
+      }
+    }
+  }
+
+  private fun pauseRecordingForStillness() {
+    gateRunnable = null
+    if (gatePaused) {
+      return
+    }
+    gatePaused = true
+    try {
+      locationManager?.removeUpdates(this)
+    } catch (e: SecurityException) {
+      // Permission may already be revoked; the subscription is gone either way.
+    }
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun resumeRecordingAfterStillness() {
+    val manager = locationManager ?: return
+    val provider = activeProvider ?: return
+    try {
+      manager.requestLocationUpdates(
+        provider,
+        activeIntervalMs,
+        activeDistanceFilter,
+        this,
+        Looper.getMainLooper(),
+      )
+      gatePaused = false
+    } catch (e: SecurityException) {
+      errorListener?.invoke(1, "Location permission not granted")
+    }
+  }
+
+  private fun cancelGateTimer() {
+    gateRunnable?.let { gateHandler.removeCallbacks(it) }
+    gateRunnable = null
+  }
+
+  private fun resetGate() {
+    cancelGateTimer()
+    stillSinceMs = null
+    gatePaused = false
+  }
+
   override fun onDestroy() {
+    resetGate()
     motionDetector?.stop()
     motionDetector = null
     try {
@@ -150,6 +248,10 @@ class LocationForegroundService : Service(), LocationListener {
     const val EXTRA_INTERVAL_MS = "intervalMs"
     const val EXTRA_DISTANCE_FILTER = "distanceFilter"
     const val EXTRA_DESIRED_ACCURACY = "desiredAccuracy"
+    const val EXTRA_STOP_TIMEOUT_MS = "stopTimeoutMs"
+
+    /** Documented default stop-detection budget: 5 minutes. */
+    const val DEFAULT_STOP_TIMEOUT_MS = 5L * 60_000L
     const val EXTRA_NOTIFICATION_TITLE = "notificationTitle"
     const val EXTRA_NOTIFICATION_TEXT = "notificationText"
 
