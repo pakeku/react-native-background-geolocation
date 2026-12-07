@@ -68,6 +68,20 @@ export type GeolocationError = {
   message: string;
 };
 
+export type ProviderState = {
+  /** Whether the GPS provider is enabled (iOS: location services on). */
+  gpsEnabled: boolean;
+  /** Whether the network provider is enabled (iOS: location services on). */
+  networkEnabled: boolean;
+  /**
+   * Location authorization as the user has set it:
+   * 'always', 'whenInUse', 'denied', 'restricted', or 'notDetermined'.
+   */
+  authorization: string;
+  /** Milliseconds since the Unix epoch when this state was observed. */
+  timestamp: number;
+};
+
 export type MotionActivity = {
   /**
    * What the motion hardware believes the device is doing:
@@ -102,6 +116,13 @@ export interface Spec extends TurboModule {
    * the OS motion coprocessor or the platform sensors.
    */
   readonly onMotionChange: EventEmitter<MotionActivity>;
+  /**
+   * Fires when a location provider is enabled or disabled, or when the
+   * app's location authorization changes, so an app learns immediately
+   * that GPS was switched off or permission was revoked instead of
+   * wondering why fixes stopped.
+   */
+  readonly onProviderChange: EventEmitter<ProviderState>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>(

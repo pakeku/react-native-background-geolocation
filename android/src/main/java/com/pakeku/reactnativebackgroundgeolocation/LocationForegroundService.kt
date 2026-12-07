@@ -95,9 +95,12 @@ class LocationForegroundService : Service(), LocationListener {
     fixListener?.invoke(location)
   }
 
-  override fun onProviderEnabled(provider: String) = Unit
+  override fun onProviderEnabled(provider: String) {
+    providerListener?.invoke(provider, true)
+  }
 
   override fun onProviderDisabled(provider: String) {
+    providerListener?.invoke(provider, false)
     errorListener?.invoke(2, "Location provider disabled: $provider")
   }
 
@@ -169,6 +172,10 @@ class LocationForegroundService : Service(), LocationListener {
     /** Set by the module while tracking; receives motion classifications. */
     @Volatile
     var motionListener: ((String, Int, Long) -> Unit)? = null
+
+    /** Set by the module while tracking; receives (provider, enabled). */
+    @Volatile
+    var providerListener: ((String, Boolean) -> Unit)? = null
   }
 }
 

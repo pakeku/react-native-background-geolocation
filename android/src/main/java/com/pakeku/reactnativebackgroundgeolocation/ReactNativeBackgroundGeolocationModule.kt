@@ -56,6 +56,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     LocationForegroundService.motionListener = { activity, confidence, timestampMs ->
       emitMotion(activity, confidence, timestampMs)
     }
+    LocationForegroundService.providerListener = { _, _ -> emitProviderState() }
 
     val intent = Intent(reactApplicationContext, LocationForegroundService::class.java).apply {
       putExtra(
@@ -92,6 +93,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
       LocationForegroundService.fixListener = null
       LocationForegroundService.errorListener = null
       LocationForegroundService.motionListener = null
+      LocationForegroundService.providerListener = null
       emitError(1, "Location permission not granted")
       promise.reject("E_PERMISSION", "Location permission not granted", e)
     }
@@ -104,6 +106,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     LocationForegroundService.fixListener = null
     LocationForegroundService.errorListener = null
     LocationForegroundService.motionListener = null
+    LocationForegroundService.providerListener = null
     if (singleShot) {
       locationManager?.removeUpdates(this)
       singleShot = false
@@ -174,9 +177,12 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     }
   }
 
-  override fun onProviderEnabled(provider: String) = Unit
+  override fun onProviderEnabled(provider: String) {
+    emitProviderState()
+  }
 
   override fun onProviderDisabled(provider: String) {
+    emitProviderState()
     emitError(2, "Location provider disabled: $provider")
   }
 
@@ -190,6 +196,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     LocationForegroundService.fixListener = null
     LocationForegroundService.errorListener = null
     LocationForegroundService.motionListener = null
+    LocationForegroundService.providerListener = null
     locationManager?.removeUpdates(this)
     tracking = false
     super.invalidate()
@@ -227,6 +234,49 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     map.putInt("confidence", confidence)
     map.putDouble("timestamp", timestampMs.toDouble())
     emitOnMotionChange(map)
+  }
+
+  private fun emitProviderState() {
+    val manager = locationManager ?: return
+    val fineGranted =
+      reactApplicationContext.checkSelfPermission(
+        android.Manifest.permission.ACCESS_FINE_LOCATION,
+      ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val coarseGranted =
+      reactApplicationContext.checkSelfPermission(
+        android.Manifest.permission.ACCESS_COARSE_LOCATION,
+      ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val backgroundGranted =
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+        reactApplicationContext.checkSelfPermission(
+          android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    val authorization =
+      when {
+        fineGranted && backgroundGranted -> "always"
+        fineGranted || coarseGranted -> "whenInUse"
+        else -> "denied"
+      }
+    val map = Arguments.createMap()
+    map.putBoolean(
+      "gpsEnabled",
+      try {
+        manager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+      } catch (e: IllegalArgumentException) {
+        false
+      },
+    )
+    map.putBoolean(
+      "networkEnabled",
+      try {
+        manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+      } catch (e: IllegalArgumentException) {
+        false
+      },
+    )
+    map.putString("authorization", authorization)
+    map.putDouble("timestamp", System.currentTimeMillis().toDouble())
+    emitOnProviderChange(map)
   }
 
   companion object {
