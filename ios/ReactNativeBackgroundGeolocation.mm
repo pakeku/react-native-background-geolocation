@@ -8,6 +8,7 @@ static NSString *const kRNBGTrackingKey = @"RNBG.tracking";
 static NSString *const kRNBGDesiredAccuracyKey = @"RNBG.desiredAccuracy";
 static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
 static NSString *const kRNBGStopTimeoutKey = @"RNBG.stopTimeout";
+static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
 
 @interface ReactNativeBackgroundGeolocation () <CLLocationManagerDelegate>
 @property (nonatomic, strong) CLLocationManager *locationManager;
@@ -23,6 +24,13 @@ static NSString *const kRNBGStopTimeoutKey = @"RNBG.stopTimeout";
 @property (nonatomic, copy, nullable) RCTPromiseResolveBlock pendingResolve;
 @property (nonatomic, copy, nullable) RCTPromiseRejectBlock pendingReject;
 @property (nonatomic, strong, nullable) NSTimer *pendingTimeout;
+/** Registered geofences, normalized dictionaries, in registration order. */
+@property (nonatomic, strong) NSMutableArray<NSDictionary *> *geofenceRegistry;
+/** Per-region state: 'unknown', 'inside', or 'outside', keyed by id. */
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *geofenceStates;
+/** Ids currently handed to CLLocationManager region monitoring. */
+@property (nonatomic, strong) NSMutableSet<NSString *> *monitoredRegionIds;
+@property (nonatomic, assign) BOOL geofencesRestored;
 @end
 
 @implementation ReactNativeBackgroundGeolocation
@@ -43,8 +51,33 @@ static NSString *const kRNBGStopTimeoutKey = @"RNBG.stopTimeout";
     // type lets it tune GPS behavior for fitness movement.
     _locationManager.activityType = CLActivityTypeFitness;
     [self restoreTrackingIfNeeded];
+    [self restoreGeofencesIfNeeded];
   }
   return _locationManager;
+}
+
+- (NSMutableArray<NSDictionary *> *)geofenceRegistry
+{
+  if (!_geofenceRegistry) {
+    _geofenceRegistry = [NSMutableArray array];
+  }
+  return _geofenceRegistry;
+}
+
+- (NSMutableDictionary<NSString *, NSString *> *)geofenceStates
+{
+  if (!_geofenceStates) {
+    _geofenceStates = [NSMutableDictionary dictionary];
+  }
+  return _geofenceStates;
+}
+
+- (NSMutableSet<NSString *> *)monitoredRegionIds
+{
+  if (!_monitoredRegionIds) {
+    _monitoredRegionIds = [NSMutableSet set];
+  }
+  return _monitoredRegionIds;
 }
 
 /**
@@ -174,6 +207,323 @@ static NSString *const kRNBGStopTimeoutKey = @"RNBG.stopTimeout";
   [self.stillTimer invalidate];
   self.stillTimer = nil;
   self.gatePaused = NO;
+}
+
+#pragma mark - Geofencing
+
+/**
+ * Geofencing (the native half of the GeofenceEngine policy in
+ * src/geo/geofence.ts; the rules are stated once, there). Two inputs
+ * feed one state machine per region: fixes from didUpdateLocations,
+ * evaluated with the accuracy hysteresis band, and CLCircularRegion
+ * callbacks, treated as authoritative determinations. Both go through
+ * applyDeterminedState, which owns the conservative first-fix rule
+ * (a region's first determination only establishes state) and the
+ * notifyOnEntry/notifyOnExit muting (state tracks regardless).
+ *
+ * The registry persists to NSUserDefaults and is restored when the
+ * module is created, so regions survive an app relaunch; states reset
+ * to 'unknown', so a relaunched app re-establishes them silently.
+ * iOS monitors at most 20 regions per app, so only the 20 nearest to
+ * the last known location are handed to the OS; fix evaluation covers
+ * every registered region regardless.
+ */
+
+- (nullable NSDictionary *)geofenceWithId:(NSString *)geofenceId
+{
+  for (NSDictionary *region in self.geofenceRegistry) {
+    if ([region[@"id"] isEqualToString:geofenceId]) {
+      return region;
+    }
+  }
+  return nil;
+}
+
+- (void)persistGeofences
+{
+  NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+  if (self.geofenceRegistry.count == 0) {
+    [defaults removeObjectForKey:kRNBGGeofencesKey];
+  } else {
+    [defaults setObject:self.geofenceRegistry forKey:kRNBGGeofencesKey];
+  }
+}
+
+- (void)restoreGeofencesIfNeeded
+{
+  if (self.geofencesRestored) {
+    return;
+  }
+  self.geofencesRestored = YES;
+  NSArray *stored = [[NSUserDefaults standardUserDefaults] arrayForKey:kRNBGGeofencesKey];
+  for (id entry in stored) {
+    if (![entry isKindOfClass:[NSDictionary class]]) {
+      continue;
+    }
+    NSDictionary *region = (NSDictionary *)entry;
+    NSString *geofenceId = region[@"id"];
+    // Regions registered from JS before the location manager existed
+    // are already in memory (and identical: registering persisted
+    // them). Never clobber live state with the stored copy.
+    if (geofenceId == nil || [self geofenceWithId:geofenceId] != nil) {
+      continue;
+    }
+    [self.geofenceRegistry addObject:region];
+    self.geofenceStates[geofenceId] = @"unknown";
+  }
+  [self refreshMonitoredRegions];
+}
+
+- (nullable NSDictionary *)normalizedGeofenceFromDictionary:(NSDictionary *)input
+{
+  NSString *geofenceId = input[@"id"];
+  NSNumber *latitude = input[@"latitude"];
+  NSNumber *longitude = input[@"longitude"];
+  NSNumber *radius = input[@"radius"];
+  if (![geofenceId isKindOfClass:[NSString class]] || geofenceId.length == 0 ||
+      ![latitude isKindOfClass:[NSNumber class]] ||
+      ![longitude isKindOfClass:[NSNumber class]] ||
+      ![radius isKindOfClass:[NSNumber class]]) {
+    return nil;
+  }
+  BOOL notifyOnEntry = [input[@"notifyOnEntry"] respondsToSelector:@selector(boolValue)]
+      ? [input[@"notifyOnEntry"] boolValue]
+      : YES;
+  BOOL notifyOnExit = [input[@"notifyOnExit"] respondsToSelector:@selector(boolValue)]
+      ? [input[@"notifyOnExit"] boolValue]
+      : YES;
+  return @{
+    @"id" : geofenceId,
+    @"latitude" : latitude,
+    @"longitude" : longitude,
+    @"radius" : radius,
+    @"notifyOnEntry" : @(notifyOnEntry),
+    @"notifyOnExit" : @(notifyOnExit),
+  };
+}
+
+- (void)registerGeofence:(NSDictionary *)region
+{
+  NSString *geofenceId = region[@"id"];
+  // A replaced definition may differ in center or radius: drop any OS
+  // monitoring of the old definition before refreshing.
+  [self stopMonitoringGeofenceId:geofenceId];
+  NSUInteger existing = [self.geofenceRegistry
+      indexOfObjectPassingTest:^BOOL(NSDictionary *candidate, NSUInteger idx, BOOL *stop) {
+        return [candidate[@"id"] isEqualToString:geofenceId];
+      }];
+  if (existing == NSNotFound) {
+    [self.geofenceRegistry addObject:region];
+  } else {
+    self.geofenceRegistry[existing] = region;
+  }
+  // Registering (or replacing) re-arms the conservative first-fix rule.
+  self.geofenceStates[geofenceId] = @"unknown";
+  [self persistGeofences];
+  [self refreshMonitoredRegions];
+}
+
+- (void)unregisterGeofenceId:(NSString *)geofenceId
+{
+  [self stopMonitoringGeofenceId:geofenceId];
+  NSDictionary *existing = [self geofenceWithId:geofenceId];
+  if (existing != nil) {
+    [self.geofenceRegistry removeObject:existing];
+  }
+  [self.geofenceStates removeObjectForKey:geofenceId];
+  [self persistGeofences];
+  [self refreshMonitoredRegions];
+}
+
+- (void)stopMonitoringGeofenceId:(NSString *)geofenceId
+{
+  if (![self.monitoredRegionIds containsObject:geofenceId]) {
+    return;
+  }
+  for (CLRegion *region in [_locationManager.monitoredRegions copy]) {
+    if ([region.identifier isEqualToString:geofenceId]) {
+      [_locationManager stopMonitoringForRegion:region];
+    }
+  }
+  [self.monitoredRegionIds removeObject:geofenceId];
+}
+
+/**
+ * Keep the OS monitoring set equal to the 20 registered regions
+ * nearest the last known location (all of them when no location is
+ * known yet). Called on registry changes, authorization changes, and
+ * fixes, so the set tracks the device as it moves.
+ */
+- (void)refreshMonitoredRegions
+{
+  CLLocationManager *manager = _locationManager;
+  if (manager == nil) {
+    return;
+  }
+  CLAuthorizationStatus status = manager.authorizationStatus;
+  if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) {
+    return;
+  }
+  if (![CLLocationManager isMonitoringAvailableForClass:[CLCircularRegion class]]) {
+    return;
+  }
+  NSArray<NSDictionary *> *regions = [self.geofenceRegistry copy];
+  CLLocation *last = manager.location;
+  if (last != nil) {
+    regions = [regions sortedArrayUsingComparator:^NSComparisonResult(
+        NSDictionary *a, NSDictionary *b) {
+      CLLocation *centerA = [[CLLocation alloc] initWithLatitude:[a[@"latitude"] doubleValue]
+                                                        longitude:[a[@"longitude"] doubleValue]];
+      CLLocation *centerB = [[CLLocation alloc] initWithLatitude:[b[@"latitude"] doubleValue]
+                                                        longitude:[b[@"longitude"] doubleValue]];
+      double distanceA = [last distanceFromLocation:centerA];
+      double distanceB = [last distanceFromLocation:centerB];
+      if (distanceA < distanceB) {
+        return NSOrderedAscending;
+      }
+      return distanceA > distanceB ? NSOrderedDescending : NSOrderedSame;
+    }];
+  }
+  NSUInteger limit = MIN(regions.count, (NSUInteger)20);
+  NSMutableSet<NSString *> *wanted = [NSMutableSet set];
+  for (NSUInteger i = 0; i < limit; i++) {
+    [wanted addObject:regions[i][@"id"]];
+  }
+  for (NSString *monitoredId in [self.monitoredRegionIds copy]) {
+    if (![wanted containsObject:monitoredId]) {
+      [self stopMonitoringGeofenceId:monitoredId];
+    }
+  }
+  for (NSUInteger i = 0; i < limit; i++) {
+    NSDictionary *region = regions[i];
+    NSString *geofenceId = region[@"id"];
+    if ([self.monitoredRegionIds containsObject:geofenceId]) {
+      continue;
+    }
+    double radius = [region[@"radius"] doubleValue];
+    double maximum = manager.maximumRegionMonitoringDistance;
+    if (maximum > 0) {
+      radius = MIN(radius, maximum);
+    }
+    CLLocationCoordinate2D center =
+        CLLocationCoordinate2DMake([region[@"latitude"] doubleValue],
+                                   [region[@"longitude"] doubleValue]);
+    CLCircularRegion *circular =
+        [[CLCircularRegion alloc] initWithCenter:center radius:radius identifier:geofenceId];
+    // Both callbacks always on: applyDeterminedState owns the
+    // notifyOnEntry/notifyOnExit muting, and the state machine needs
+    // the determination even when the event itself is muted.
+    circular.notifyOnEntry = YES;
+    circular.notifyOnExit = YES;
+    [manager startMonitoringForRegion:circular];
+    [self.monitoredRegionIds addObject:geofenceId];
+  }
+}
+
+/**
+ * The one transition path for both inputs. A first determination only
+ * establishes state; a change between established states emits unless
+ * the region mutes that direction.
+ */
+- (void)applyDeterminedState:(NSString *)determined
+                   forRegion:(NSDictionary *)region
+                    location:(NSDictionary *)location
+                 timestampMs:(double)timestampMs
+{
+  NSString *geofenceId = region[@"id"];
+  NSString *state = self.geofenceStates[geofenceId] ?: @"unknown";
+  if ([state isEqualToString:@"unknown"]) {
+    self.geofenceStates[geofenceId] = determined;
+    return;
+  }
+  if ([state isEqualToString:determined]) {
+    return;
+  }
+  self.geofenceStates[geofenceId] = determined;
+  BOOL entered = [determined isEqualToString:@"inside"];
+  BOOL notify = entered ? [region[@"notifyOnEntry"] boolValue]
+                        : [region[@"notifyOnExit"] boolValue];
+  if (!notify) {
+    return;
+  }
+  [self emitOnGeofence:@{
+    @"geofenceId" : geofenceId,
+    @"action" : entered ? @"enter" : @"exit",
+    @"location" : location,
+    @"timestamp" : @(timestampMs),
+  }];
+}
+
+/** Fix-driven evaluation: the hysteresis rules from the TS policy. */
+- (void)evaluateGeofencesForLocation:(CLLocation *)location
+{
+  if (self.geofenceRegistry.count == 0) {
+    return;
+  }
+  double accuracy = location.horizontalAccuracy;
+  // Mirror DEFAULT_FILTER_OPTIONS: a fix is evidence only when its
+  // accuracy is acceptable (0-50 m). Worse fixes are ignored entirely.
+  if (accuracy < 0 || accuracy > 50) {
+    return;
+  }
+  NSDictionary *fix = [self dictionaryFromLocation:location];
+  double timestampMs = [location.timestamp timeIntervalSince1970] * 1000;
+  for (NSDictionary *region in self.geofenceRegistry) {
+    CLLocation *center = [[CLLocation alloc] initWithLatitude:[region[@"latitude"] doubleValue]
+                                                      longitude:[region[@"longitude"] doubleValue]];
+    double distance = [location distanceFromLocation:center];
+    double radius = [region[@"radius"] doubleValue];
+    NSString *determined = nil;
+    if (distance + accuracy <= radius) {
+      determined = @"inside";
+    } else if (distance - accuracy > radius) {
+      determined = @"outside";
+    }
+    if (determined == nil) {
+      // Boundary band: this fix proves nothing; keep the prior state.
+      continue;
+    }
+    [self applyDeterminedState:determined
+                       forRegion:region
+                        location:fix
+                     timestampMs:timestampMs];
+  }
+  // The device moved; the nearest-20 monitoring set may have changed.
+  [self refreshMonitoredRegions];
+}
+
+/**
+ * Region-callback input: iOS's determination is authoritative. The
+ * event payload carries the last known fix, or a synthetic fix at the
+ * region center when no fix is known yet (documented in the README).
+ */
+- (void)applyRegionCallbackForRegion:(CLRegion *)region entered:(BOOL)entered
+{
+  NSDictionary *geofence = [self geofenceWithId:region.identifier];
+  if (geofence == nil) {
+    return;
+  }
+  double timestampMs = [[NSDate date] timeIntervalSince1970] * 1000;
+  CLLocation *last = self.locationManager.location;
+  NSDictionary *location;
+  if (last != nil) {
+    location = [self dictionaryFromLocation:last];
+  } else {
+    location = @{
+      @"latitude" : geofence[@"latitude"],
+      @"longitude" : geofence[@"longitude"],
+      @"accuracy" : geofence[@"radius"],
+      @"altitude" : @(-1),
+      @"speed" : @(-1),
+      @"heading" : @(-1),
+      @"timestamp" : @(timestampMs),
+      @"isMock" : @NO,
+    };
+  }
+  [self applyDeterminedState:(entered ? @"inside" : @"outside")
+                     forRegion:geofence
+                      location:location
+                   timestampMs:timestampMs];
 }
 
 - (void)applyAccuracyProfile:(nullable NSString *)profile toManager:(CLLocationManager *)manager
@@ -308,6 +658,9 @@ static NSString *const kRNBGStopTimeoutKey = @"RNBG.stopTimeout";
   // the app mid-track, this is the service that wakes it again when the
   // user moves, and restoreTrackingIfNeeded resumes the session.
   [manager startMonitoringSignificantLocationChanges];
+  // Geofence monitoring is independent of the tracking session, but
+  // a start() is a natural point to make sure the set is current.
+  [self refreshMonitoredRegions];
   [self persistTrackingWithProfile:profile
                     distanceFilter:filterValue
                        stopTimeout:self.stopTimeoutMinutes];
@@ -355,6 +708,63 @@ static NSString *const kRNBGStopTimeoutKey = @"RNBG.stopTimeout";
   resolve(@(self.tracking));
 }
 
+- (void)addGeofence:(JS::NativeReactNativeBackgroundGeolocation::Geofence &)geofence
+            resolve:(RCTPromiseResolveBlock)resolve
+             reject:(RCTPromiseRejectBlock)reject
+{
+  auto notifyOnEntry = geofence.notifyOnEntry();
+  auto notifyOnExit = geofence.notifyOnExit();
+  [self registerGeofence:@{
+    @"id" : geofence.id_(),
+    @"latitude" : @(geofence.latitude()),
+    @"longitude" : @(geofence.longitude()),
+    @"radius" : @(geofence.radius()),
+    @"notifyOnEntry" : @(notifyOnEntry.has_value() ? notifyOnEntry.value() : true),
+    @"notifyOnExit" : @(notifyOnExit.has_value() ? notifyOnExit.value() : true),
+  }];
+  resolve(nil);
+}
+
+- (void)addGeofences:(NSArray *)geofences
+             resolve:(RCTPromiseResolveBlock)resolve
+              reject:(RCTPromiseRejectBlock)reject
+{
+  for (id entry in geofences) {
+    if (![entry isKindOfClass:[NSDictionary class]]) {
+      continue;
+    }
+    NSDictionary *region = [self normalizedGeofenceFromDictionary:(NSDictionary *)entry];
+    if (region != nil) {
+      [self registerGeofence:region];
+    }
+  }
+  resolve(nil);
+}
+
+- (void)removeGeofence:(NSString *)geofenceId
+               resolve:(RCTPromiseResolveBlock)resolve
+                reject:(RCTPromiseRejectBlock)reject
+{
+  [self unregisterGeofenceId:geofenceId];
+  resolve(nil);
+}
+
+- (void)removeAllGeofences:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  for (NSString *monitoredId in [self.monitoredRegionIds copy]) {
+    [self stopMonitoringGeofenceId:monitoredId];
+  }
+  [self.geofenceRegistry removeAllObjects];
+  [self.geofenceStates removeAllObjects];
+  [self persistGeofences];
+  resolve(nil);
+}
+
+- (void)getGeofences:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  resolve([self.geofenceRegistry copy]);
+}
+
 #pragma mark - CLLocationManagerDelegate
 
 - (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray<CLLocation *> *)locations
@@ -379,6 +789,31 @@ static NSString *const kRNBGStopTimeoutKey = @"RNBG.stopTimeout";
   }
   if (self.tracking) {
     [self emitOnLocation:fix];
+  }
+  // Every delivered fix is geofence evidence, including one that
+  // arrived via significant-change monitoring or a one-shot request.
+  [self evaluateGeofencesForLocation:location];
+}
+
+- (void)locationManager:(CLLocationManager *)manager didEnterRegion:(CLRegion *)region
+{
+  [self applyRegionCallbackForRegion:region entered:YES];
+}
+
+- (void)locationManager:(CLLocationManager *)manager didExitRegion:(CLRegion *)region
+{
+  [self applyRegionCallbackForRegion:region entered:NO];
+}
+
+- (void)locationManager:(CLLocationManager *)manager
+    monitoringDidFailForRegion:(nullable CLRegion *)region
+                     withError:(NSError *)error
+{
+  // Monitoring is best-effort on top of fix evaluation; a region iOS
+  // refuses (e.g. beyond its monitoring distance) simply stays
+  // unmonitored and keeps being evaluated from fixes.
+  if (region != nil) {
+    [self.monitoredRegionIds removeObject:region.identifier];
   }
 }
 
@@ -425,6 +860,11 @@ static NSString *const kRNBGStopTimeoutKey = @"RNBG.stopTimeout";
 {
   [self emitOnProviderChange:[self providerStateDictionary]];
   CLAuthorizationStatus status = manager.authorizationStatus;
+  if (status != kCLAuthorizationStatusDenied && status != kCLAuthorizationStatusRestricted) {
+    // A grant (or an upgrade to Always) may make region monitoring
+    // possible that was not before.
+    [self refreshMonitoredRegions];
+  }
   if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) {
     // Permission is gone, so a persisted session can never resume.
     [self clearPersistedTracking];
