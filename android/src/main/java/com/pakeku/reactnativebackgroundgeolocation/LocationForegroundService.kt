@@ -46,6 +46,18 @@ class LocationForegroundService : Service(), LocationListener {
   private var activeIntervalMs = 5_000L
   private var activeDistanceFilter = 10f
 
+  // Geofencing (the native half of the GeofenceEngine policy in
+  // src/geo/geofence.ts). The module owns the registry and publishes
+  // it through the companion below; the evaluator runs here, in the
+  // fix pipeline, so regions are evaluated whenever tracking delivers
+  // fixes — including while the stop-detection gate is open. (While
+  // the gate is closed no fixes arrive, so nothing evaluates; that is
+  // the same trade the gate makes with recording itself.)
+  private val geofenceEvaluator = GeofenceEvaluator { geofenceId, action, location ->
+    geofenceListener?.invoke(geofenceId, action, location)
+  }
+  private var syncedGeofences: List<GeofenceDefinition>? = null
+
   override fun onBind(intent: Intent?): IBinder? = null
 
   @SuppressLint("MissingPermission")
@@ -80,6 +92,7 @@ class LocationForegroundService : Service(), LocationListener {
     activeIntervalMs = intervalMs
     activeDistanceFilter = distanceFilter
     resetGate()
+    syncGeofencesIfChanged()
     return try {
       manager.requestLocationUpdates(
         provider,
@@ -191,6 +204,22 @@ class LocationForegroundService : Service(), LocationListener {
 
   override fun onLocationChanged(location: Location) {
     fixListener?.invoke(location)
+    syncGeofencesIfChanged()
+    geofenceEvaluator.evaluate(location)
+  }
+
+  /**
+   * Picks up registry changes the module published through the
+   * companion while the service is running. The list instance is
+   * replaced (never mutated) on every change, so a reference
+   * comparison is a complete change check.
+   */
+  private fun syncGeofencesIfChanged() {
+    val current = geofences
+    if (current !== syncedGeofences) {
+      geofenceEvaluator.setGeofences(current)
+      syncedGeofences = current
+    }
   }
 
   override fun onProviderEnabled(provider: String) {
@@ -278,6 +307,18 @@ class LocationForegroundService : Service(), LocationListener {
     /** Set by the module while tracking; receives (provider, enabled). */
     @Volatile
     var providerListener: ((String, Boolean) -> Unit)? = null
+
+    /**
+     * The geofence registry, owned by the module (the source for
+     * getGeofences()) and published here for the service's evaluator.
+     * Replaced with a fresh list on every change, never mutated.
+     */
+    @Volatile
+    var geofences: List<GeofenceDefinition> = emptyList()
+
+    /** Set by the module while tracking; receives (geofenceId, action, triggering fix). */
+    @Volatile
+    var geofenceListener: ((String, String, Location) -> Unit)? = null
   }
 }
 

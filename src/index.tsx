@@ -1,4 +1,6 @@
 import NativeBackgroundGeolocation, {
+  type Geofence,
+  type GeofenceEvent,
   type GeolocationConfig,
   type GeolocationError,
   type LocationFix,
@@ -7,6 +9,8 @@ import NativeBackgroundGeolocation, {
 } from './NativeReactNativeBackgroundGeolocation';
 
 export type {
+  Geofence,
+  GeofenceEvent,
   GeolocationConfig,
   GeolocationError,
   LocationFix,
@@ -72,6 +76,15 @@ export {
   type GateState,
   type MotionGateOptions,
 } from './geo/gating';
+export {
+  GeofenceEngine,
+  GeofenceController,
+  type GeofenceFix,
+  type GeofenceRegion,
+  type GeofenceSink,
+  type GeofenceState,
+  type GeofenceTransition,
+} from './geo/geofence';
 
 type ListenerSubscription = ReturnType<
   typeof NativeBackgroundGeolocation.onLocation
@@ -104,6 +117,38 @@ export function getCurrentPosition(): Promise<LocationFix> {
 /** Whether native tracking is currently running. */
 export function isTracking(): Promise<boolean> {
   return NativeBackgroundGeolocation.isTracking();
+}
+
+/**
+ * Register a circular region to watch for entries and exits, or
+ * replace the region already registered under the same id (which
+ * resets its state, so its next determination is silent again).
+ * Registration is independent of tracking: on Android regions are
+ * evaluated while tracking runs; on iOS they are also monitored by
+ * the OS, which can deliver events after a relaunch.
+ */
+export function addGeofence(geofence: Geofence): Promise<void> {
+  return NativeBackgroundGeolocation.addGeofence(geofence);
+}
+
+/** Register several regions at once, or replace them by id. */
+export function addGeofences(geofences: Geofence[]): Promise<void> {
+  return NativeBackgroundGeolocation.addGeofences(geofences);
+}
+
+/** Unregister a region by id. Unknown ids are ignored. */
+export function removeGeofence(id: string): Promise<void> {
+  return NativeBackgroundGeolocation.removeGeofence(id);
+}
+
+/** Unregister every region. */
+export function removeAllGeofences(): Promise<void> {
+  return NativeBackgroundGeolocation.removeAllGeofences();
+}
+
+/** The registered regions, with notification defaults applied. */
+export function getGeofences(): Promise<Geofence[]> {
+  return NativeBackgroundGeolocation.getGeofences();
 }
 
 /**
@@ -149,13 +194,32 @@ export function addProviderListener(
   return NativeBackgroundGeolocation.onProviderChange(listener);
 }
 
+/**
+ * Subscribe to geofence entries and exits. Events fire natively on
+ * both platforms under the rules in src/geo/geofence.ts: the first
+ * determination of a region is silent, and events fire only on
+ * transitions between established states. Returns a subscription to
+ * remove.
+ */
+export function addGeofenceListener(
+  listener: (event: GeofenceEvent) => void
+): ListenerSubscription {
+  return NativeBackgroundGeolocation.onGeofence(listener);
+}
+
 export default {
   start,
   stop,
   getCurrentPosition,
   isTracking,
+  addGeofence,
+  addGeofences,
+  removeGeofence,
+  removeAllGeofences,
+  getGeofences,
   addLocationListener,
   addErrorListener,
   addMotionListener,
   addProviderListener,
+  addGeofenceListener,
 };

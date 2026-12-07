@@ -12,6 +12,7 @@ import android.os.Looper
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableMap
 
@@ -38,6 +39,14 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
   private var pendingPromise: Promise? = null
   private var singleShot = false
 
+  /**
+   * The geofence registry. The module owns it (it is the source for
+   * getGeofences(), independent of whether the service is running)
+   * and publishes snapshots to the foreground service, whose
+   * evaluator consumes them in its fix pipeline.
+   */
+  private val geofenceRegistry = LinkedHashMap<String, GeofenceDefinition>()
+
   override fun start(config: ReadableMap, promise: Promise) {
     val manager = locationManager
     if (manager == null) {
@@ -57,6 +66,13 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
       emitMotion(activity, confidence, timestampMs)
     }
     LocationForegroundService.providerListener = { _, _ -> emitProviderState() }
+    LocationForegroundService.geofenceListener = { geofenceId, action, location ->
+      emitGeofence(geofenceId, action, location)
+    }
+    // Re-sync on start: the registry may have changed while the
+    // service was stopped, and the fresh service instance starts
+    // from the companion snapshot.
+    syncGeofencesToService()
 
     val intent = Intent(reactApplicationContext, LocationForegroundService::class.java).apply {
       putExtra(
@@ -104,6 +120,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
       LocationForegroundService.errorListener = null
       LocationForegroundService.motionListener = null
       LocationForegroundService.providerListener = null
+      LocationForegroundService.geofenceListener = null
       emitError(1, "Location permission not granted")
       promise.reject("E_PERMISSION", "Location permission not granted", e)
     }
@@ -117,6 +134,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     LocationForegroundService.errorListener = null
     LocationForegroundService.motionListener = null
     LocationForegroundService.providerListener = null
+    LocationForegroundService.geofenceListener = null
     if (singleShot) {
       locationManager?.removeUpdates(this)
       singleShot = false
@@ -156,6 +174,82 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
 
   override fun isTracking(promise: Promise) {
     promise.resolve(tracking || LocationForegroundService.running)
+  }
+
+  override fun addGeofence(geofence: ReadableMap, promise: Promise) {
+    parseGeofence(geofence)?.let { definition ->
+      synchronized(geofenceRegistry) { geofenceRegistry[definition.id] = definition }
+      syncGeofencesToService()
+    }
+    promise.resolve(null)
+  }
+
+  override fun addGeofences(geofences: ReadableArray, promise: Promise) {
+    synchronized(geofenceRegistry) {
+      for (i in 0 until geofences.size()) {
+        val entry = geofences.getMap(i) ?: continue
+        parseGeofence(entry)?.let { geofenceRegistry[it.id] = it }
+      }
+    }
+    syncGeofencesToService()
+    promise.resolve(null)
+  }
+
+  override fun removeGeofence(id: String, promise: Promise) {
+    synchronized(geofenceRegistry) { geofenceRegistry.remove(id) }
+    syncGeofencesToService()
+    promise.resolve(null)
+  }
+
+  override fun removeAllGeofences(promise: Promise) {
+    synchronized(geofenceRegistry) { geofenceRegistry.clear() }
+    syncGeofencesToService()
+    promise.resolve(null)
+  }
+
+  override fun getGeofences(promise: Promise) {
+    val array = Arguments.createArray()
+    synchronized(geofenceRegistry) {
+      for (definition in geofenceRegistry.values) {
+        val map = Arguments.createMap()
+        map.putString("id", definition.id)
+        map.putDouble("latitude", definition.latitude)
+        map.putDouble("longitude", definition.longitude)
+        map.putDouble("radius", definition.radiusMeters)
+        map.putBoolean("notifyOnEntry", definition.notifyOnEntry)
+        map.putBoolean("notifyOnExit", definition.notifyOnExit)
+        array.pushMap(map)
+      }
+    }
+    promise.resolve(array)
+  }
+
+  /** JS map -> definition, or null when a required field is absent. */
+  private fun parseGeofence(map: ReadableMap): GeofenceDefinition? {
+    if (
+      !map.hasKey("id") || !map.hasKey("latitude") ||
+      !map.hasKey("longitude") || !map.hasKey("radius")
+    ) {
+      return null
+    }
+    val id = map.getString("id") ?: return null
+    if (id.isEmpty()) {
+      return null
+    }
+    return GeofenceDefinition(
+      id = id,
+      latitude = map.getDouble("latitude"),
+      longitude = map.getDouble("longitude"),
+      radiusMeters = map.getDouble("radius"),
+      notifyOnEntry = if (map.hasKey("notifyOnEntry")) map.getBoolean("notifyOnEntry") else true,
+      notifyOnExit = if (map.hasKey("notifyOnExit")) map.getBoolean("notifyOnExit") else true,
+    )
+  }
+
+  /** Publishes a fresh registry snapshot to the foreground service. */
+  private fun syncGeofencesToService() {
+    LocationForegroundService.geofences =
+      synchronized(geofenceRegistry) { geofenceRegistry.values.toList() }
   }
 
   override fun onLocationChanged(location: Location) {
@@ -207,6 +301,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     LocationForegroundService.errorListener = null
     LocationForegroundService.motionListener = null
     LocationForegroundService.providerListener = null
+    LocationForegroundService.geofenceListener = null
     locationManager?.removeUpdates(this)
     tracking = false
     super.invalidate()
@@ -244,6 +339,15 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     map.putInt("confidence", confidence)
     map.putDouble("timestamp", timestampMs.toDouble())
     emitOnMotionChange(map)
+  }
+
+  private fun emitGeofence(geofenceId: String, action: String, location: Location) {
+    val map = Arguments.createMap()
+    map.putString("geofenceId", geofenceId)
+    map.putString("action", action)
+    map.putMap("location", fixToMap(location))
+    map.putDouble("timestamp", location.time.toDouble())
+    emitOnGeofence(map)
   }
 
   private fun emitProviderState() {
