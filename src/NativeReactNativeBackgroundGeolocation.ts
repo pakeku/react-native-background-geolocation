@@ -68,6 +68,20 @@ export type GeolocationError = {
   message: string;
 };
 
+export type MotionActivity = {
+  /**
+   * What the motion hardware believes the device is doing:
+   * 'still', 'walking', 'running', 'cycling', 'driving', or 'unknown'.
+   * iOS reports all six from CoreMotion; Android classifies from the
+   * accelerometer and step counter, so it reports still/walking/running.
+   */
+  activity: string;
+  /** OS confidence: 0 = low, 1 = medium, 2 = high. */
+  confidence: number;
+  /** Milliseconds since the Unix epoch when the activity began. */
+  timestamp: number;
+};
+
 export interface Spec extends TurboModule {
   /** Start background tracking with the given configuration. */
   start(config: GeolocationConfig): Promise<void>;
@@ -82,6 +96,12 @@ export interface Spec extends TurboModule {
   readonly onLocation: EventEmitter<LocationFix>;
   /** Fires when the native engine reports an error. */
   readonly onError: EventEmitter<GeolocationError>;
+  /**
+   * Fires when the device's motion activity changes while tracking
+   * (still to walking, walking to running, and so on), as classified by
+   * the OS motion coprocessor or the platform sensors.
+   */
+  readonly onMotionChange: EventEmitter<MotionActivity>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>(

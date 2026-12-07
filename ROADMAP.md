@@ -71,7 +71,10 @@ The goal: the best fix a phone can produce, from every signal it has.
 - **Motion activity events**: the OS motion coprocessors (iOS
   CoreMotion, Android activity recognition and sensors) exposed as an
   event stream, so apps and the adaptive sampler react to real motion
-  instead of guessing from GPS speed.
+  instead of guessing from GPS speed. *(Shipped in v0.2.0:
+  `onMotionChange` / `addMotionListener`. iOS classifies with
+  CoreMotion; Android fuses the accelerometer and step counter, no
+  Play Services required.)*
 - **Fused positioning**: on Android, the Fused provider (GPS, WiFi,
   cell, Bluetooth fused by the OS) as the opt-in engine (see v0.2);
   on iOS, CoreLocation's own fusion, tuned for tracking.
