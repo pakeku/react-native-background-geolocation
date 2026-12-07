@@ -7,14 +7,19 @@ name: Smoke Android
 # on Dec 6, 2026). Runs on pushes that touch Android or JS sources,
 # and on demand as a diagnostic.
 on:
+  # PARKED as manual-only (Dec 6, 2026): the emulator process starts on
+  # the Apple Silicon runners but never registers with adb ("Unable to
+  # connect to adb daemon on port: 5037"), so push-triggered runs only
+  # cried wolf. Re-enable the push trigger below once a manual run is
+  # green. Next ideas: adb kill-server before launch; ubuntu + KVM.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'android/**'
-      - 'src/**'
-      - 'example/**'
-      - '.github/workflows/smoke-android.yml'
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - 'android/**'
+  #     - 'src/**'
+  #     - 'example/**'
+  #     - '.github/workflows/smoke-android.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
