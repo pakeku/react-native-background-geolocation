@@ -52,6 +52,22 @@ The release that makes tracking trustworthy on real phones.
   and Android (Geofencing API), exposed through the same event pattern
   as location fixes. This is a headline feature other libraries paywall.
 
+## Fusion (in progress)
+
+The goal: the best fix a phone can produce, from every signal it has.
+
+- **Kalman smoothing**: every fix blended into a running position
+  estimate, weighted by its own accuracy, so jitter collapses and the
+  drawn path follows the true one. *(Shipped in v0.1.9 as
+  `KalmanSmoother` in the pure TypeScript layer.)*
+- **Motion activity events**: the OS motion coprocessors (iOS
+  CoreMotion, Android activity recognition and sensors) exposed as an
+  event stream, so apps and the adaptive sampler react to real motion
+  instead of guessing from GPS speed.
+- **Fused positioning**: on Android, the Fused provider (GPS, WiFi,
+  cell, Bluetooth fused by the OS) as the opt-in engine (see v0.2);
+  on iOS, CoreLocation's own fusion, tuned for tracking.
+
 ## Pure-layer intelligence (any release)
 
 - **Pause detection**: a stop longer than a configurable threshold ends

@@ -52,6 +52,10 @@ export {
   type AdaptiveSamplerOptions,
   type SamplingRecommendation,
 } from './geo/sampling';
+export {
+  KalmanSmoother,
+  type KalmanSmootherOptions,
+} from './geo/kalman';
 
 type ListenerSubscription = ReturnType<
   typeof NativeBackgroundGeolocation.onLocation
