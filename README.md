@@ -125,10 +125,13 @@ const fix = await BackgroundGeolocation.getCurrentPosition();
 | `isTracking()` | Whether native tracking is currently running. |
 | `addLocationListener(cb)` | Subscribe to fixes while tracking. Returns a subscription with `.remove()`. |
 | `addErrorListener(cb)` | Subscribe to native errors (`code` 1 = permission denied, 2 = position unavailable, 3 = timeout). |
+| `addMotionListener(cb)` | Subscribe to motion activity changes while tracking: `still`, `walking`, `running`, `cycling`, `driving`, from the OS motion hardware (CoreMotion on iOS; accelerometer + step counter on Android). |
 
 Plus the pure layer, exported from the same package: `haversineMeters`,
 `totalDistanceMeters`, `filterByAccuracy`, `shouldAcceptFix`,
-`TrackRecorder`, and their types.
+`TrackRecorder` (with `serialize()` / `TrackRecorder.restore()` session
+persistence), `KalmanSmoother`, `AdaptiveSampler` with
+`SamplerController`, `OfflineFixQueue`, and their types.
 
 ### Offline queue
 

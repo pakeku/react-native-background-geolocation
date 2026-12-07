@@ -53,6 +53,9 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
 
     LocationForegroundService.fixListener = { location -> handleFix(location) }
     LocationForegroundService.errorListener = { code, message -> emitError(code, message) }
+    LocationForegroundService.motionListener = { activity, confidence, timestampMs ->
+      emitMotion(activity, confidence, timestampMs)
+    }
 
     val intent = Intent(reactApplicationContext, LocationForegroundService::class.java).apply {
       putExtra(
@@ -88,6 +91,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     } catch (e: SecurityException) {
       LocationForegroundService.fixListener = null
       LocationForegroundService.errorListener = null
+      LocationForegroundService.motionListener = null
       emitError(1, "Location permission not granted")
       promise.reject("E_PERMISSION", "Location permission not granted", e)
     }
@@ -99,6 +103,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     )
     LocationForegroundService.fixListener = null
     LocationForegroundService.errorListener = null
+    LocationForegroundService.motionListener = null
     if (singleShot) {
       locationManager?.removeUpdates(this)
       singleShot = false
@@ -184,6 +189,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     )
     LocationForegroundService.fixListener = null
     LocationForegroundService.errorListener = null
+    LocationForegroundService.motionListener = null
     locationManager?.removeUpdates(this)
     tracking = false
     super.invalidate()
@@ -213,6 +219,14 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     map.putInt("code", code)
     map.putString("message", message)
     emitOnError(map)
+  }
+
+  private fun emitMotion(activity: String, confidence: Int, timestampMs: Long) {
+    val map = Arguments.createMap()
+    map.putString("activity", activity)
+    map.putInt("confidence", confidence)
+    map.putDouble("timestamp", timestampMs.toDouble())
+    emitOnMotionChange(map)
   }
 
   companion object {

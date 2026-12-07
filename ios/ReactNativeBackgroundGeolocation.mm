@@ -1,5 +1,6 @@
 #import "ReactNativeBackgroundGeolocation.h"
 #import <CoreLocation/CoreLocation.h>
+#import <CoreMotion/CoreMotion.h>
 
 // Persisted tracking intent, so a session can resume if iOS terminates
 // the app mid-track and later relaunches it (see restoreTrackingIfNeeded).
@@ -9,6 +10,8 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
 
 @interface ReactNativeBackgroundGeolocation () <CLLocationManagerDelegate>
 @property (nonatomic, strong) CLLocationManager *locationManager;
+@property (nonatomic, strong) CMMotionActivityManager *motionManager;
+@property (nonatomic, copy, nullable) NSString *lastMotionActivity;
 @property (nonatomic, assign) BOOL tracking;
 @property (nonatomic, assign) BOOL restored;
 @property (nonatomic, copy, nullable) RCTPromiseResolveBlock pendingResolve;
@@ -36,6 +39,62 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
     [self restoreTrackingIfNeeded];
   }
   return _locationManager;
+}
+
+/**
+ * Motion updates come from the phone's motion coprocessor (CoreMotion),
+ * which classifies still / walking / running / cycling / driving at
+ * negligible battery cost. Events fire only when the classification
+ * changes, and only while tracking.
+ */
+- (void)startMotionUpdates
+{
+  if (![CMMotionActivityManager isActivityAvailable] || self.motionManager) {
+    return;
+  }
+  self.motionManager = [CMMotionActivityManager new];
+  __weak ReactNativeBackgroundGeolocation *weakSelf = self;
+  [self.motionManager startActivityUpdatesToQueue:[NSOperationQueue mainQueue]
+                                      withHandler:^(CMMotionActivity *activity) {
+                                        ReactNativeBackgroundGeolocation *strongSelf = weakSelf;
+                                        if (strongSelf == nil || activity == nil) {
+                                          return;
+                                        }
+                                        NSString *name = @"unknown";
+                                        if (activity.stationary) {
+                                          name = @"still";
+                                        } else if (activity.running) {
+                                          name = @"running";
+                                        } else if (activity.cycling) {
+                                          name = @"cycling";
+                                        } else if (activity.automotive) {
+                                          name = @"driving";
+                                        } else if (activity.walking) {
+                                          name = @"walking";
+                                        }
+                                        if ([name isEqualToString:strongSelf.lastMotionActivity]) {
+                                          return;
+                                        }
+                                        strongSelf.lastMotionActivity = name;
+                                        NSInteger confidence = 0;
+                                        if (activity.confidence == CMMotionActivityConfidenceMedium) {
+                                          confidence = 1;
+                                        } else if (activity.confidence == CMMotionActivityConfidenceHigh) {
+                                          confidence = 2;
+                                        }
+                                        [strongSelf emitOnMotionChange:@{
+                                          @"activity" : name,
+                                          @"confidence" : @(confidence),
+                                          @"timestamp" : @([activity.startDate timeIntervalSince1970] * 1000),
+                                        }];
+                                      }];
+}
+
+- (void)stopMotionUpdates
+{
+  [self.motionManager stopActivityUpdates];
+  self.motionManager = nil;
+  self.lastMotionActivity = nil;
 }
 
 - (void)applyAccuracyProfile:(nullable NSString *)profile toManager:(CLLocationManager *)manager
@@ -97,6 +156,7 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   [_locationManager startMonitoringSignificantLocationChanges];
   _locationManager.showsBackgroundLocationIndicator = YES;
   self.tracking = YES;
+  [self startMotionUpdates];
 }
 
 - (NSDictionary *)dictionaryFromLocation:(CLLocation *)location
@@ -158,6 +218,7 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   [manager startMonitoringSignificantLocationChanges];
   [self persistTrackingWithProfile:profile distanceFilter:filterValue];
   self.tracking = YES;
+  [self startMotionUpdates];
   resolve(nil);
 }
 
@@ -168,6 +229,7 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   self.locationManager.showsBackgroundLocationIndicator = NO;
   [self clearPersistedTracking];
   self.tracking = NO;
+  [self stopMotionUpdates];
   [self clearPending];
   resolve(nil);
 }

@@ -30,6 +30,7 @@ import android.os.Looper
 class LocationForegroundService : Service(), LocationListener {
 
   private var locationManager: LocationManager? = null
+  private var motionDetector: MotionDetector? = null
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,6 +68,9 @@ class LocationForegroundService : Service(), LocationListener {
         Looper.getMainLooper(),
       )
       running = true
+      motionDetector = MotionDetector(this) { activity, confidence, timestampMs ->
+        motionListener?.invoke(activity, confidence, timestampMs)
+      }.also { it.start() }
       START_STICKY
     } catch (e: SecurityException) {
       errorListener?.invoke(1, "Location permission not granted")
@@ -76,6 +80,8 @@ class LocationForegroundService : Service(), LocationListener {
   }
 
   override fun onDestroy() {
+    motionDetector?.stop()
+    motionDetector = null
     try {
       locationManager?.removeUpdates(this)
     } catch (e: SecurityException) {
@@ -159,6 +165,10 @@ class LocationForegroundService : Service(), LocationListener {
     /** Set by the module while tracking; receives (code, message) errors. */
     @Volatile
     var errorListener: ((Int, String) -> Unit)? = null
+
+    /** Set by the module while tracking; receives motion classifications. */
+    @Volatile
+    var motionListener: ((String, Int, Long) -> Unit)? = null
   }
 }
 

@@ -2,9 +2,15 @@ import NativeBackgroundGeolocation, {
   type GeolocationConfig,
   type GeolocationError,
   type LocationFix,
+  type MotionActivity,
 } from './NativeReactNativeBackgroundGeolocation';
 
-export type { GeolocationConfig, GeolocationError, LocationFix };
+export type {
+  GeolocationConfig,
+  GeolocationError,
+  LocationFix,
+  MotionActivity,
+};
 
 export {
   haversineMeters,
@@ -110,6 +116,17 @@ export function addErrorListener(
   return NativeBackgroundGeolocation.onError(listener);
 }
 
+/**
+ * Subscribe to motion activity changes while tracking: the OS motion
+ * hardware reporting still, walking, running, cycling, or driving.
+ * Returns a subscription to remove.
+ */
+export function addMotionListener(
+  listener: (activity: MotionActivity) => void
+): ListenerSubscription {
+  return NativeBackgroundGeolocation.onMotionChange(listener);
+}
+
 export default {
   start,
   stop,
@@ -117,4 +134,5 @@ export default {
   isTracking,
   addLocationListener,
   addErrorListener,
+  addMotionListener,
 };
