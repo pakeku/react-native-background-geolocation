@@ -43,11 +43,13 @@ export {
 } from './geo/offline-queue';
 export {
   AdaptiveSampler,
+  SamplerController,
   classifyMotion,
   profileForMotion,
   SAMPLING_PROFILES,
   type MotionState,
   type SamplingProfile,
+  type SamplingProfileSink,
   type SamplerFix,
   type AdaptiveSamplerOptions,
   type SamplingRecommendation,

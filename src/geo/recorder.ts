@@ -359,6 +359,60 @@ export class TrackRecorder {
     };
   }
 
+  /**
+   * Serialize the track to a JSON string an app can persist (file,
+   * AsyncStorage, MMKV) so a session survives the app being killed.
+   * The snapshot carries the accepted fixes and the recorder options;
+   * restoring replays the fixes, which reproduces every accumulator
+   * exactly because fix acceptance is deterministic.
+   */
+  serialize(): string {
+    return JSON.stringify({
+      version: 1,
+      options: {
+        filter: this.filterOptions,
+        splitLengthMeters: this.splitLengthMeters,
+        stopSpeedThresholdMps: this.stopSpeedThresholdMps,
+        pauseThresholdMs: this.pauseThresholdMs,
+      },
+      fixes: this.fixes,
+    });
+  }
+
+  /**
+   * Rebuild a recorder from a `serialize()` snapshot. Throws on
+   * malformed input: a corrupt snapshot must fail loudly at restore
+   * time, never silently zero out somebody's run.
+   */
+  static restore(serialized: string): TrackRecorder {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(serialized);
+    } catch {
+      throw new Error('TrackRecorder.restore: snapshot is not valid JSON');
+    }
+    const data = parsed as {
+      version?: number;
+      options?: RecorderOptions;
+      fixes?: TrackFix[];
+    } | null;
+    if (
+      data === null ||
+      typeof data !== 'object' ||
+      data.version !== 1 ||
+      !Array.isArray(data.fixes)
+    ) {
+      throw new Error(
+        'TrackRecorder.restore: unsupported or malformed snapshot'
+      );
+    }
+    const recorder = new TrackRecorder(data.options ?? {});
+    for (const fix of data.fixes) {
+      recorder.addFix(fix);
+    }
+    return recorder;
+  }
+
   /** Average pace over the whole track, seconds per kilometer. */
   get averagePaceSecondsPerKm(): number {
     if (this._distanceMeters === 0 || this._movingMs === 0) {

@@ -45,6 +45,14 @@ The release that makes tracking trustworthy on real phones.
   *(Core shipped early in v0.1.6: `OfflineFixQueue` in the TypeScript
   layer, with a caller-supplied storage adapter, oldest-first batch
   flush, and failure-safe persistence.)*
+- **Trip persistence**: a session's recorder state survives the app
+  being killed, so a resumed track keeps its distance, splits, and
+  segments. *(Shipped in v0.1.10: `TrackRecorder.serialize()` /
+  `TrackRecorder.restore()`, replay-based so the restored summary is
+  exact.)*
+- **Sampler auto-application**: recommendations apply themselves.
+  *(Controller shipped in v0.1.10: `SamplerController` invokes a sink
+  only when the profile changes, including the first fix.)*
 
 ## v0.4 — Places
 

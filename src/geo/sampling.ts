@@ -163,3 +163,35 @@ export class AdaptiveSampler {
     return -1;
   }
 }
+
+/** Called with the new profile whenever the applied profile must change. */
+export type SamplingProfileSink = (
+  profile: SamplingProfile,
+  state: MotionState
+) => void;
+
+/**
+ * The wiring that turns sampler recommendations into action. Feed it
+ * every fix; it invokes the sink only when the profile actually
+ * changes, including the very first fix, so an app can apply profiles
+ * to the native engine (re-calling start with the profile's accuracy,
+ * distance filter, and interval) without spamming reconfigurations.
+ */
+export class SamplerController {
+  private readonly sampler: AdaptiveSampler;
+  private readonly sink: SamplingProfileSink;
+
+  constructor(sampler: AdaptiveSampler, sink: SamplingProfileSink) {
+    this.sampler = sampler;
+    this.sink = sink;
+  }
+
+  /** Feed a fix; applies the profile to the sink when it changed. */
+  addFix(fix: SamplerFix): SamplingRecommendation {
+    const recommendation = this.sampler.observe(fix);
+    if (recommendation.changed) {
+      this.sink(recommendation.profile, recommendation.state);
+    }
+    return recommendation;
+  }
+}
