@@ -68,6 +68,16 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
         if (config.hasKey("distanceFilter")) config.getDouble("distanceFilter").toFloat() else 10f,
       )
       putExtra(LocationForegroundService.EXTRA_DESIRED_ACCURACY, accuracy)
+      // Stop detection: absent means the documented default (5 min);
+      // 0 disables the gate. The service implements the policy.
+      putExtra(
+        LocationForegroundService.EXTRA_STOP_TIMEOUT_MS,
+        if (config.hasKey("stopTimeout")) {
+          (config.getDouble("stopTimeout") * 60_000).toLong()
+        } else {
+          5L * 60_000L
+        },
+      )
       if (config.hasKey("notificationTitle")) {
         putExtra(
           LocationForegroundService.EXTRA_NOTIFICATION_TITLE,

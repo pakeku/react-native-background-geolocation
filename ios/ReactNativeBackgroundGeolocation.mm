@@ -7,6 +7,7 @@
 static NSString *const kRNBGTrackingKey = @"RNBG.tracking";
 static NSString *const kRNBGDesiredAccuracyKey = @"RNBG.desiredAccuracy";
 static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
+static NSString *const kRNBGStopTimeoutKey = @"RNBG.stopTimeout";
 
 @interface ReactNativeBackgroundGeolocation () <CLLocationManagerDelegate>
 @property (nonatomic, strong) CLLocationManager *locationManager;
@@ -14,6 +15,11 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
 @property (nonatomic, copy, nullable) NSString *lastMotionActivity;
 @property (nonatomic, assign) BOOL tracking;
 @property (nonatomic, assign) BOOL restored;
+/** Stop-detection budget in minutes; 0 disables the gate. Default 5. */
+@property (nonatomic, assign) double stopTimeoutMinutes;
+/** True while the gate is closed: still too long, GPS updates stopped. */
+@property (nonatomic, assign) BOOL gatePaused;
+@property (nonatomic, strong, nullable) NSTimer *stillTimer;
 @property (nonatomic, copy, nullable) RCTPromiseResolveBlock pendingResolve;
 @property (nonatomic, copy, nullable) RCTPromiseRejectBlock pendingReject;
 @property (nonatomic, strong, nullable) NSTimer *pendingTimeout;
@@ -76,6 +82,7 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
                                           return;
                                         }
                                         strongSelf.lastMotionActivity = name;
+                                        [strongSelf updateGateWithActivity:name startDate:activity.startDate];
                                         NSInteger confidence = 0;
                                         if (activity.confidence == CMMotionActivityConfidenceMedium) {
                                           confidence = 1;
@@ -97,6 +104,78 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   self.lastMotionActivity = nil;
 }
 
+/**
+ * Stop detection (the native half of the MotionGate policy in
+ * src/geo/gating.ts). CoreMotion keeps running while the gate is
+ * closed; only the GPS subscription stops, which is where the battery
+ * goes. The first real movement reopens the gate immediately, and
+ * 'unknown' is inert: it neither starts the stillness clock nor
+ * resumes a closed gate.
+ */
+- (void)updateGateWithActivity:(NSString *)name startDate:(NSDate *)startDate
+{
+  if (!self.tracking || self.stopTimeoutMinutes <= 0) {
+    return;
+  }
+  if ([name isEqualToString:@"still"]) {
+    if (self.gatePaused) {
+      return;
+    }
+    // CoreMotion timestamps an activity with its start, so stillness
+    // may already be minutes old when the report arrives (including
+    // stillness that began before an app relaunch).
+    NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:startDate];
+    NSTimeInterval remaining = self.stopTimeoutMinutes * 60 - elapsed;
+    if (remaining <= 0) {
+      [self pauseRecordingForStillness];
+      return;
+    }
+    [self.stillTimer invalidate];
+    self.stillTimer = [NSTimer scheduledTimerWithTimeInterval:remaining
+                                                        target:self
+                                                      selector:@selector(stillTimerFired:)
+                                                      userInfo:nil
+                                                       repeats:NO];
+  } else if (![name isEqualToString:@"unknown"]) {
+    [self.stillTimer invalidate];
+    self.stillTimer = nil;
+    if (self.gatePaused) {
+      [self resumeRecordingAfterStillness];
+    }
+  }
+}
+
+- (void)stillTimerFired:(NSTimer *)timer
+{
+  self.stillTimer = nil;
+  if (self.tracking && !self.gatePaused &&
+      [self.lastMotionActivity isEqualToString:@"still"]) {
+    [self pauseRecordingForStillness];
+  }
+}
+
+- (void)pauseRecordingForStillness
+{
+  self.gatePaused = YES;
+  [self.locationManager stopUpdatingLocation];
+  // Significant-change monitoring stays armed while paused: it is the
+  // relaunch net, and a fix from it while paused is movement evidence
+  // that reopens the gate (see didUpdateLocations).
+}
+
+- (void)resumeRecordingAfterStillness
+{
+  self.gatePaused = NO;
+  [self.locationManager startUpdatingLocation];
+}
+
+- (void)resetGate
+{
+  [self.stillTimer invalidate];
+  self.stillTimer = nil;
+  self.gatePaused = NO;
+}
+
 - (void)applyAccuracyProfile:(nullable NSString *)profile toManager:(CLLocationManager *)manager
 {
   if ([profile isEqualToString:@"high"]) {
@@ -108,12 +187,15 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   }
 }
 
-- (void)persistTrackingWithProfile:(nullable NSString *)profile distanceFilter:(double)distanceFilter
+- (void)persistTrackingWithProfile:(nullable NSString *)profile
+                    distanceFilter:(double)distanceFilter
+                       stopTimeout:(double)stopTimeout
 {
   NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
   [defaults setBool:YES forKey:kRNBGTrackingKey];
   [defaults setObject:profile ?: @"balanced" forKey:kRNBGDesiredAccuracyKey];
   [defaults setDouble:distanceFilter forKey:kRNBGDistanceFilterKey];
+  [defaults setDouble:stopTimeout forKey:kRNBGStopTimeoutKey];
 }
 
 - (void)clearPersistedTracking
@@ -122,6 +204,7 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   [defaults removeObjectForKey:kRNBGTrackingKey];
   [defaults removeObjectForKey:kRNBGDesiredAccuracyKey];
   [defaults removeObjectForKey:kRNBGDistanceFilterKey];
+  [defaults removeObjectForKey:kRNBGStopTimeoutKey];
 }
 
 /**
@@ -152,6 +235,11 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   [self applyAccuracyProfile:[defaults stringForKey:kRNBGDesiredAccuracyKey] toManager:_locationManager];
   double distanceFilter = [defaults doubleForKey:kRNBGDistanceFilterKey];
   _locationManager.distanceFilter = distanceFilter > 0 ? distanceFilter : 10;
+  // Sessions persisted before stop detection shipped have no value
+  // stored; the documented default (5 minutes) applies to them.
+  NSNumber *stopTimeout = [defaults objectForKey:kRNBGStopTimeoutKey];
+  self.stopTimeoutMinutes = stopTimeout != nil ? stopTimeout.doubleValue : 5;
+  self.gatePaused = NO;
   [_locationManager startUpdatingLocation];
   [_locationManager startMonitoringSignificantLocationChanges];
   _locationManager.showsBackgroundLocationIndicator = YES;
@@ -207,6 +295,10 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   double filterValue = distanceFilter.has_value() ? distanceFilter.value() : 10;
   manager.distanceFilter = filterValue;
 
+  auto stopTimeout = config.stopTimeout();
+  self.stopTimeoutMinutes = stopTimeout.has_value() ? stopTimeout.value() : 5;
+  [self resetGate];
+
   [manager requestAlwaysAuthorization];
   [manager startUpdatingLocation];
   // The blue indicator is honest UX: the user can see tracking is live
@@ -216,7 +308,9 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   // the app mid-track, this is the service that wakes it again when the
   // user moves, and restoreTrackingIfNeeded resumes the session.
   [manager startMonitoringSignificantLocationChanges];
-  [self persistTrackingWithProfile:profile distanceFilter:filterValue];
+  [self persistTrackingWithProfile:profile
+                    distanceFilter:filterValue
+                       stopTimeout:self.stopTimeoutMinutes];
   self.tracking = YES;
   [self startMotionUpdates];
   resolve(nil);
@@ -229,6 +323,7 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   self.locationManager.showsBackgroundLocationIndicator = NO;
   [self clearPersistedTracking];
   self.tracking = NO;
+  [self resetGate];
   [self stopMotionUpdates];
   [self clearPending];
   resolve(nil);
@@ -273,6 +368,14 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
     RCTPromiseResolveBlock resolve = self.pendingResolve;
     [self clearPending];
     resolve(fix);
+  }
+  if (self.gatePaused) {
+    // Standard updates are stopped while the gate is closed, so this
+    // fix arrived via significant-change monitoring: the device moved
+    // a significant distance. Reopen the gate and treat it as a
+    // normal fix.
+    [self resetGate];
+    [self.locationManager startUpdatingLocation];
   }
   if (self.tracking) {
     [self emitOnLocation:fix];
@@ -326,6 +429,7 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
     // Permission is gone, so a persisted session can never resume.
     [self clearPersistedTracking];
     self.tracking = NO;
+    [self resetGate];
     if (self.pendingReject != nil) {
       RCTPromiseRejectBlock reject = self.pendingReject;
       [self clearPending];
