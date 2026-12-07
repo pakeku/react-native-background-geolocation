@@ -96,6 +96,46 @@ export type MotionActivity = {
   timestamp: number;
 };
 
+export type Geofence = {
+  /** Consumer-chosen identifier, unique within the registry. */
+  id: string;
+  /** Center latitude in degrees. */
+  latitude: number;
+  /** Center longitude in degrees. */
+  longitude: number;
+  /**
+   * Radius in meters. On iOS the value is clamped to the OS maximum
+   * region monitoring distance; the practical minimum is ~100 m (see
+   * the README's Geofencing section).
+   */
+  radius: number;
+  /**
+   * Emit an 'enter' event when the device enters. Default true. The
+   * region's state still tracks when false; only the event is muted.
+   */
+  notifyOnEntry?: boolean;
+  /**
+   * Emit an 'exit' event when the device leaves. Default true. The
+   * region's state still tracks when false; only the event is muted.
+   */
+  notifyOnExit?: boolean;
+};
+
+export type GeofenceEvent = {
+  /** The id of the region that was entered or exited. */
+  geofenceId: string;
+  /** 'enter' or 'exit'. */
+  action: string;
+  /**
+   * The fix that triggered the transition. iOS region-callback events
+   * (no fix involved) carry the last known fix instead, or a
+   * synthetic fix at the region center when no fix is known yet.
+   */
+  location: LocationFix;
+  /** Milliseconds since the Unix epoch when the transition was observed. */
+  timestamp: number;
+};
+
 export interface Spec extends TurboModule {
   /** Start background tracking with the given configuration. */
   start(config: GeolocationConfig): Promise<void>;
@@ -105,6 +145,17 @@ export interface Spec extends TurboModule {
   getCurrentPosition(): Promise<LocationFix>;
   /** Whether native tracking is currently running. */
   isTracking(): Promise<boolean>;
+
+  /** Register a circular region to watch, or replace one by id. */
+  addGeofence(geofence: Geofence): Promise<void>;
+  /** Register several regions at once, or replace them by id. */
+  addGeofences(geofences: Array<Geofence>): Promise<void>;
+  /** Unregister a region by id. Unknown ids are ignored. */
+  removeGeofence(id: string): Promise<void>;
+  /** Unregister every region. */
+  removeAllGeofences(): Promise<void>;
+  /** The registered regions, with notification defaults applied. */
+  getGeofences(): Promise<Array<Geofence>>;
 
   /** Fires for every accepted fix while tracking. */
   readonly onLocation: EventEmitter<LocationFix>;
@@ -123,6 +174,14 @@ export interface Spec extends TurboModule {
    * wondering why fixes stopped.
    */
   readonly onProviderChange: EventEmitter<ProviderState>;
+  /**
+   * Fires when the device enters or exits a registered geofence.
+   * Both native engines run the state machine described in
+   * src/geo/geofence.ts (including the silent first determination),
+   * so events fire while backgrounded on Android and, with "Always"
+   * authorization, after an iOS relaunch.
+   */
+  readonly onGeofence: EventEmitter<GeofenceEvent>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>(

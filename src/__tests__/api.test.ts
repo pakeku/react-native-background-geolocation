@@ -7,13 +7,20 @@
 import NativeBackgroundGeolocation from '../NativeReactNativeBackgroundGeolocation';
 import BackgroundGeolocation, {
   addErrorListener,
+  addGeofence,
+  addGeofenceListener,
+  addGeofences,
   addLocationListener,
   addMotionListener,
   addProviderListener,
   getCurrentPosition,
+  getGeofences,
   isTracking,
+  removeAllGeofences,
+  removeGeofence,
   start,
   stop,
+  type Geofence,
   type LocationFix,
 } from '../index';
 
@@ -35,10 +42,27 @@ jest.mock('../NativeReactNativeBackgroundGeolocation', () => ({
       })
     ),
     isTracking: jest.fn(() => Promise.resolve(true)),
+    addGeofence: jest.fn(() => Promise.resolve()),
+    addGeofences: jest.fn(() => Promise.resolve()),
+    removeGeofence: jest.fn(() => Promise.resolve()),
+    removeAllGeofences: jest.fn(() => Promise.resolve()),
+    getGeofences: jest.fn(() =>
+      Promise.resolve([
+        {
+          id: 'home',
+          latitude: 42.3601,
+          longitude: -71.0589,
+          radius: 100,
+          notifyOnEntry: true,
+          notifyOnExit: true,
+        },
+      ])
+    ),
     onLocation: jest.fn(() => ({ remove: jest.fn() })),
     onError: jest.fn(() => ({ remove: jest.fn() })),
     onMotionChange: jest.fn(() => ({ remove: jest.fn() })),
     onProviderChange: jest.fn(() => ({ remove: jest.fn() })),
+    onGeofence: jest.fn(() => ({ remove: jest.fn() })),
   },
 }));
 
@@ -104,6 +128,53 @@ describe('getCurrentPosition / isTracking', () => {
   });
 });
 
+describe('geofences', () => {
+  const aGeofence: Geofence = {
+    id: 'home',
+    latitude: 42.3601,
+    longitude: -71.0589,
+    radius: 100,
+  };
+
+  it('passes a geofence through to the native module untouched', async () => {
+    await addGeofence(aGeofence);
+    expect(native.addGeofence).toHaveBeenCalledTimes(1);
+    expect(native.addGeofence).toHaveBeenCalledWith(aGeofence);
+  });
+
+  it('passes a batch of geofences through untouched', async () => {
+    const batch = [aGeofence, { ...aGeofence, id: 'office' }];
+    await addGeofences(batch);
+    expect(native.addGeofences).toHaveBeenCalledTimes(1);
+    expect(native.addGeofences).toHaveBeenCalledWith(batch);
+  });
+
+  it('delegates removeGeofence with the id', async () => {
+    await removeGeofence('home');
+    expect(native.removeGeofence).toHaveBeenCalledTimes(1);
+    expect(native.removeGeofence).toHaveBeenCalledWith('home');
+  });
+
+  it('delegates removeAllGeofences', async () => {
+    await removeAllGeofences();
+    expect(native.removeAllGeofences).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the native registry from getGeofences', async () => {
+    await expect(getGeofences()).resolves.toEqual([
+      { ...aGeofence, notifyOnEntry: true, notifyOnExit: true },
+    ]);
+    expect(native.getGeofences).toHaveBeenCalledTimes(1);
+  });
+
+  it('subscribes the exact listener to onGeofence', () => {
+    const listener = jest.fn();
+    const subscription = addGeofenceListener(listener);
+    expect(native.onGeofence).toHaveBeenCalledWith(listener);
+    expect(typeof subscription.remove).toBe('function');
+  });
+});
+
 describe('listeners', () => {
   it('subscribes the exact listener to onLocation and returns its subscription', () => {
     const listener = jest.fn();
@@ -144,5 +215,11 @@ describe('default export', () => {
     expect(BackgroundGeolocation.addErrorListener).toBe(addErrorListener);
     expect(BackgroundGeolocation.addMotionListener).toBe(addMotionListener);
     expect(BackgroundGeolocation.addProviderListener).toBe(addProviderListener);
+    expect(BackgroundGeolocation.addGeofence).toBe(addGeofence);
+    expect(BackgroundGeolocation.addGeofences).toBe(addGeofences);
+    expect(BackgroundGeolocation.removeGeofence).toBe(removeGeofence);
+    expect(BackgroundGeolocation.removeAllGeofences).toBe(removeAllGeofences);
+    expect(BackgroundGeolocation.getGeofences).toBe(getGeofences);
+    expect(BackgroundGeolocation.addGeofenceListener).toBe(addGeofenceListener);
   });
 });
