@@ -53,9 +53,14 @@ jobs:
         with:
           api-level: 34
           target: google_apis
-          arch: x86_64
+          # macos-latest runners are Apple Silicon: an x86_64 system image
+          # can never boot there (first run, Dec 6 2026, timed out waiting
+          # for a device that could not exist). arm64-v8a matches the host;
+          # the RN debug APK is a fat build and installs on it unchanged.
+          arch: arm64-v8a
           profile: pixel_6
           disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
             adb install -r example/android/app/build/outputs/apk/debug/app-debug.apk
             adb logcat -c
