@@ -1,0 +1,88 @@
+name: Smoke Android
+
+# Build the example app for Android, boot an emulator, install and
+# launch the app, and prove the process survives launch with no fatal
+# exception in logcat. This is the Android twin of the iOS smoke test:
+# a launch crash can never ship silently again (learned the hard way
+# on Dec 6, 2026). Runs on pushes that touch Android or JS sources,
+# and on demand as a diagnostic.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'src/**'
+      - 'example/**'
+      - '.github/workflows/smoke-android.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke-android:
+    runs-on: macos-latest
+
+    env:
+      PACKAGE: pakeku.reactnativebackgroundgeolocation.example
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Install JDK
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Finalize Android SDK
+        run: |
+          /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null" || true
+
+      - name: Build the example app (debug APK)
+        working-directory: example/android
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Boot emulator, install, launch, verify
+        uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            adb install -r example/android/app/build/outputs/apk/debug/app-debug.apk
+            adb logcat -c
+            adb shell am start -n "$PACKAGE/.MainActivity"
+            sleep 15
+            adb shell screencap -p /sdcard/smoke.png
+            adb pull /sdcard/smoke.png smoke-android.png || true
+            adb logcat -d > logcat.txt
+            PID=$(adb shell pidof "$PACKAGE" || true)
+            if [ -z "$PID" ]; then
+              echo "FAIL: $PACKAGE is not running after launch"
+              exit 1
+            fi
+            echo "App process alive: pid $PID"
+            if grep -q "FATAL EXCEPTION" logcat.txt; then
+              echo "FAIL: fatal exception in logcat"
+              grep -A 20 "FATAL EXCEPTION" logcat.txt | head -40
+              exit 1
+            fi
+            echo "SMOKE OK: launched with no fatal exception"
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-smoke-diagnostics
+          path: |
+            logcat.txt
+            smoke-android.png
+          if-no-files-found: ignore
