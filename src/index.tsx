@@ -41,6 +41,17 @@ export {
   type FlushResult,
   type BatchSender,
 } from './geo/offline-queue';
+export {
+  AdaptiveSampler,
+  classifyMotion,
+  profileForMotion,
+  SAMPLING_PROFILES,
+  type MotionState,
+  type SamplingProfile,
+  type SamplerFix,
+  type AdaptiveSamplerOptions,
+  type SamplingRecommendation,
+} from './geo/sampling';
 
 type ListenerSubscription = ReturnType<
   typeof NativeBackgroundGeolocation.onLocation
