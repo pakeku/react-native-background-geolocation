@@ -63,6 +63,15 @@ export {
   type SamplingRecommendation,
 } from './geo/sampling';
 export { KalmanSmoother, type KalmanSmootherOptions } from './geo/kalman';
+export {
+  MotionGate,
+  GateController,
+  DEFAULT_STOP_TIMEOUT_MINUTES,
+  type GateActivity,
+  type GateSink,
+  type GateState,
+  type MotionGateOptions,
+} from './geo/gating';
 
 type ListenerSubscription = ReturnType<
   typeof NativeBackgroundGeolocation.onLocation
