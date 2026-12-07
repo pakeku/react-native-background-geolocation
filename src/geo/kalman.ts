@@ -80,7 +80,8 @@ export class KalmanSmoother {
     this.lastTimestamp = Math.max(this.lastTimestamp, fix.timestamp);
 
     // Predict: position holds, uncertainty grows with elapsed time.
-    this.variance += dtSeconds * dtSeconds * this.processNoise * this.processNoise;
+    this.variance +=
+      dtSeconds * dtSeconds * this.processNoise * this.processNoise;
 
     // The fix in tangent-plane meters relative to the origin.
     const measuredEast =

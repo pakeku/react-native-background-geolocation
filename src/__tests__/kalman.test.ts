@@ -40,14 +40,16 @@ function offset(
 // Deterministic pseudo-jitter so the tests never flake.
 function jitter(i: number, radius: number): { east: number; north: number } {
   const angle = (i * 2.399963) % (Math.PI * 2); // golden angle spread
-  const r = radius * (0.4 + 0.6 * ((i * 37) % 10) / 10);
+  const r = radius * (0.4 + (0.6 * ((i * 37) % 10)) / 10);
   return { east: Math.cos(angle) * r, north: Math.sin(angle) * r };
 }
 
 describe('KalmanSmoother', () => {
   it('passes the first fix through at its own position', () => {
     const smoother = new KalmanSmoother();
-    const out = smoother.process(fix(ORIGIN.latitude, ORIGIN.longitude, 8, 1_000));
+    const out = smoother.process(
+      fix(ORIGIN.latitude, ORIGIN.longitude, 8, 1_000)
+    );
     expect(out.latitude).toBeCloseTo(ORIGIN.latitude, 7);
     expect(out.longitude).toBeCloseTo(ORIGIN.longitude, 7);
     expect(out.accuracy).toBeCloseTo(8, 5);
@@ -84,7 +86,9 @@ describe('KalmanSmoother', () => {
     let out: TrackFix | null = null;
     for (let i = 0; i <= 30; i++) {
       const p = offset(ORIGIN, 3 * i, 0);
-      out = smoother.process(fix(p.latitude, p.longitude, 5, 1_000 + i * 1_000));
+      out = smoother.process(
+        fix(p.latitude, p.longitude, 5, 1_000 + i * 1_000)
+      );
     }
     const truth = offset(ORIGIN, 90, 0);
     expect(haversineMeters(out!, truth)).toBeLessThan(10);
