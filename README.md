@@ -119,7 +119,7 @@ const fix = await BackgroundGeolocation.getCurrentPosition();
 
 | Function | Description |
 | --- | --- |
-| `start(config)` | Start background tracking. Config: `desiredAccuracy` (`'high'` / `'balanced'` / `'low'`), `distanceFilter` (m), `interval` / `fastestInterval` (ms, Android), `stopTimeout` (min), `debug`. |
+| `start(config)` | Start background tracking. Config: `desiredAccuracy` (`'high'` / `'balanced'` / `'low'`), `distanceFilter` (m), `interval` / `fastestInterval` (ms, Android), `stopTimeout` (min, see below), `debug`. |
 | `stop()` | Stop tracking and release the native engine. |
 | `getCurrentPosition()` | One-shot position query: ask the OS where the device is right now. |
 | `isTracking()` | Whether native tracking is currently running. |
@@ -132,7 +132,22 @@ Plus the pure layer, exported from the same package: `haversineMeters`,
 `totalDistanceMeters`, `filterByAccuracy`, `shouldAcceptFix`,
 `TrackRecorder` (with `serialize()` / `TrackRecorder.restore()` session
 persistence), `KalmanSmoother`, `AdaptiveSampler` with
-`SamplerController`, `OfflineFixQueue`, and their types.
+`SamplerController`, `MotionGate` with `GateController`,
+`OfflineFixQueue`, and their types.
+
+### Stop detection (`stopTimeout`)
+
+Tracking pauses itself when the device sits still. After
+`stopTimeout` minutes of detected stillness (from the OS motion
+hardware), the native engines stop the GPS subscription while keeping
+motion detection alive; the first real movement resumes recording
+immediately. `stopTimeout` defaults to **5 minutes** when omitted;
+set it to `0` to disable stop detection and record continuously, or
+to any positive number of minutes to use that budget. An `unknown`
+motion classification never pauses recording. On iOS,
+significant-change monitoring stays armed while paused, so a long
+still period followed by real travel reopens recording (and can
+relaunch a terminated app, with "Always" authorization) as before.
 
 ### Offline queue
 
