@@ -290,8 +290,37 @@ static NSString *const kRNBGDistanceFilterKey = @"RNBG.distanceFilter";
   [self emitOnError:@{@"code" : @(2), @"message" : message}];
 }
 
+- (NSDictionary *)providerStateDictionary
+{
+  BOOL servicesEnabled = [CLLocationManager locationServicesEnabled];
+  NSString *authorization = @"notDetermined";
+  switch (self.locationManager.authorizationStatus) {
+    case kCLAuthorizationStatusAuthorizedAlways:
+      authorization = @"always";
+      break;
+    case kCLAuthorizationStatusAuthorizedWhenInUse:
+      authorization = @"whenInUse";
+      break;
+    case kCLAuthorizationStatusDenied:
+      authorization = @"denied";
+      break;
+    case kCLAuthorizationStatusRestricted:
+      authorization = @"restricted";
+      break;
+    default:
+      break;
+  }
+  return @{
+    @"gpsEnabled" : @(servicesEnabled),
+    @"networkEnabled" : @(servicesEnabled),
+    @"authorization" : authorization,
+    @"timestamp" : @([[NSDate date] timeIntervalSince1970] * 1000),
+  };
+}
+
 - (void)locationManagerDidChangeAuthorization:(CLLocationManager *)manager
 {
+  [self emitOnProviderChange:[self providerStateDictionary]];
   CLAuthorizationStatus status = manager.authorizationStatus;
   if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) {
     // Permission is gone, so a persisted session can never resume.

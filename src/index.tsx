@@ -3,6 +3,7 @@ import NativeBackgroundGeolocation, {
   type GeolocationError,
   type LocationFix,
   type MotionActivity,
+  type ProviderState,
 } from './NativeReactNativeBackgroundGeolocation';
 
 export type {
@@ -10,6 +11,7 @@ export type {
   GeolocationError,
   LocationFix,
   MotionActivity,
+  ProviderState,
 };
 
 export {
@@ -127,6 +129,17 @@ export function addMotionListener(
   return NativeBackgroundGeolocation.onMotionChange(listener);
 }
 
+/**
+ * Subscribe to provider and authorization changes: GPS switched off,
+ * permission revoked, permission upgraded. Returns a subscription to
+ * remove.
+ */
+export function addProviderListener(
+  listener: (state: ProviderState) => void
+): ListenerSubscription {
+  return NativeBackgroundGeolocation.onProviderChange(listener);
+}
+
 export default {
   start,
   stop,
@@ -135,4 +148,5 @@ export default {
   addLocationListener,
   addErrorListener,
   addMotionListener,
+  addProviderListener,
 };

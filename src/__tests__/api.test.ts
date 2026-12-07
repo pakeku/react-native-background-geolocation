@@ -9,6 +9,7 @@ import BackgroundGeolocation, {
   addErrorListener,
   addLocationListener,
   addMotionListener,
+  addProviderListener,
   getCurrentPosition,
   isTracking,
   start,
@@ -37,6 +38,7 @@ jest.mock('../NativeReactNativeBackgroundGeolocation', () => ({
     onLocation: jest.fn(() => ({ remove: jest.fn() })),
     onError: jest.fn(() => ({ remove: jest.fn() })),
     onMotionChange: jest.fn(() => ({ remove: jest.fn() })),
+    onProviderChange: jest.fn(() => ({ remove: jest.fn() })),
   },
 }));
 
@@ -123,6 +125,13 @@ describe('listeners', () => {
     expect(native.onMotionChange).toHaveBeenCalledWith(listener);
     expect(typeof subscription.remove).toBe('function');
   });
+
+  it('subscribes the exact listener to onProviderChange', () => {
+    const listener = jest.fn();
+    const subscription = addProviderListener(listener);
+    expect(native.onProviderChange).toHaveBeenCalledWith(listener);
+    expect(typeof subscription.remove).toBe('function');
+  });
 });
 
 describe('default export', () => {
@@ -134,5 +143,6 @@ describe('default export', () => {
     expect(BackgroundGeolocation.addLocationListener).toBe(addLocationListener);
     expect(BackgroundGeolocation.addErrorListener).toBe(addErrorListener);
     expect(BackgroundGeolocation.addMotionListener).toBe(addMotionListener);
+    expect(BackgroundGeolocation.addProviderListener).toBe(addProviderListener);
   });
 });
