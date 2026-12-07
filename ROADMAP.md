@@ -34,6 +34,12 @@ The release that makes tracking trustworthy on real phones.
 
 - **Activity-aware adaptive sampling**: widen intervals and relax
   accuracy when the device is still, tighten them in motion.
+  *(Policy core shipped early in v0.1.8: `AdaptiveSampler` classifies
+  motion from fix speeds (deriving speed from movement when the OS
+  reports none) and recommends a per-state sampling profile, with a
+  sticky still state so a water stop never relaxes a run's GPS. The
+  app applies a profile when the recommendation changes; native-side
+  automatic application remains future work.)*
 - **Offline queue**: persist fixes locally when there is no network and
   deliver them in batches when connectivity returns.
   *(Core shipped early in v0.1.6: `OfflineFixQueue` in the TypeScript
