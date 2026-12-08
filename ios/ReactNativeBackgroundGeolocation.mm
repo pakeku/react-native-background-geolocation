@@ -23,6 +23,17 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
 /** When the current tracking session began; the gate's floor. */
 @property (nonatomic, strong, nullable) NSDate *trackingStartedAt;
 @property (nonatomic, strong, nullable) NSTimer *stillTimer;
+/** Fixes CoreLocation delivered since the current session started. */
+@property (nonatomic, assign) NSInteger sessionFixCount;
+/** Fixes handed to JS (emitOnLocation) since the session started. */
+@property (nonatomic, assign) NSInteger sessionEmitCount;
+/**
+ * Repeating one-shot probe while the gate is closed. Significant-
+ * change monitoring alone reopens the gate only after ~500 m of
+ * movement; the probe gives the reopen path a trigger that works on
+ * a short walk around the block.
+ */
+@property (nonatomic, strong, nullable) NSTimer *gateWatchdogTimer;
 @property (nonatomic, copy, nullable) RCTPromiseResolveBlock pendingResolve;
 @property (nonatomic, copy, nullable) RCTPromiseRejectBlock pendingReject;
 @property (nonatomic, strong, nullable) NSTimer *pendingTimeout;
@@ -198,25 +209,78 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
   }
 }
 
+/**
+ * Diagnostics ride the existing error channel with code 0: they are
+ * not errors, they are the engine narrating itself (session start,
+ * gate transitions, fix counters) so the app's Logs screen can show
+ * what the engine actually did. Two field failures hid behind a
+ * silent engine; a build that can say what happened is how the next
+ * one gets diagnosed in minutes instead of guessed at.
+ */
+- (void)emitDiagnostic:(NSString *)message
+{
+  [self emitOnError:@{@"code" : @(0), @"message" : message}];
+}
+
 - (void)pauseRecordingForStillness
 {
+  if (self.sessionFixCount == 0) {
+    // Never close the gate before the session's first fix. A gate
+    // that closes on an empty session is indistinguishable from a
+    // dead engine in the field, and a genuinely still user loses
+    // nothing by waiting: re-check in 30 seconds, and keep
+    // re-checking for as long as no fix has arrived.
+    [self emitDiagnostic:@"gate: stillness pause deferred (no fixes yet this session)"];
+    [self.stillTimer invalidate];
+    self.stillTimer = [NSTimer scheduledTimerWithTimeInterval:30
+                                                        target:self
+                                                      selector:@selector(stillTimerFired:)
+                                                      userInfo:nil
+                                                       repeats:NO];
+    return;
+  }
   self.gatePaused = YES;
   [self.locationManager stopUpdatingLocation];
+  [self emitDiagnostic:[NSString stringWithFormat:@"gate: paused for stillness after %ld fixes",
+                                                  (long)self.sessionFixCount]];
   // Significant-change monitoring stays armed while paused: it is the
   // relaunch net, and a fix from it while paused is movement evidence
-  // that reopens the gate (see didUpdateLocations).
+  // that reopens the gate (see didUpdateLocations). The watchdog is
+  // the short-range version of the same net: one probe a minute, and
+  // any answer lands in didUpdateLocations and reopens the gate.
+  [self.gateWatchdogTimer invalidate];
+  self.gateWatchdogTimer = [NSTimer scheduledTimerWithTimeInterval:60
+                                                            target:self
+                                                          selector:@selector(gateWatchdogFired:)
+                                                           userInfo:nil
+                                                           repeats:YES];
+}
+
+- (void)gateWatchdogFired:(NSTimer *)timer
+{
+  if (!self.tracking || !self.gatePaused) {
+    [self.gateWatchdogTimer invalidate];
+    self.gateWatchdogTimer = nil;
+    return;
+  }
+  [self.locationManager requestLocation];
 }
 
 - (void)resumeRecordingAfterStillness
 {
   self.gatePaused = NO;
+  [self.gateWatchdogTimer invalidate];
+  self.gateWatchdogTimer = nil;
   [self.locationManager startUpdatingLocation];
+  [self emitDiagnostic:@"gate: reopened by movement"];
 }
 
 - (void)resetGate
 {
   [self.stillTimer invalidate];
   self.stillTimer = nil;
+  [self.gateWatchdogTimer invalidate];
+  self.gateWatchdogTimer = nil;
   self.gatePaused = NO;
 }
 
@@ -601,6 +665,8 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
   NSNumber *stopTimeout = [defaults objectForKey:kRNBGStopTimeoutKey];
   self.stopTimeoutMinutes = stopTimeout != nil ? stopTimeout.doubleValue : 5;
   self.trackingStartedAt = [NSDate date];
+  self.sessionFixCount = 0;
+  self.sessionEmitCount = 0;
   self.gatePaused = NO;
   [_locationManager startUpdatingLocation];
   [_locationManager startMonitoringSignificantLocationChanges];
@@ -660,6 +726,8 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
   auto stopTimeout = config.stopTimeout();
   self.stopTimeoutMinutes = stopTimeout.has_value() ? stopTimeout.value() : 5;
   self.trackingStartedAt = [NSDate date];
+  self.sessionFixCount = 0;
+  self.sessionEmitCount = 0;
   [self resetGate];
 
   [manager requestAlwaysAuthorization];
@@ -679,6 +747,9 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
                        stopTimeout:self.stopTimeoutMinutes];
   self.tracking = YES;
   [self startMotionUpdates];
+  [self emitDiagnostic:[NSString stringWithFormat:@"start: auth=%@ stopTimeout=%.0f min",
+                                                  [self providerStateDictionary][@"authorization"],
+                                                  self.stopTimeoutMinutes]];
   resolve(nil);
 }
 
@@ -688,6 +759,9 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
   [self.locationManager stopMonitoringSignificantLocationChanges];
   self.locationManager.showsBackgroundLocationIndicator = NO;
   [self clearPersistedTracking];
+  [self emitDiagnostic:[NSString stringWithFormat:@"stop: delivered=%ld emitted=%ld",
+                                                  (long)self.sessionFixCount,
+                                                  (long)self.sessionEmitCount]];
   self.tracking = NO;
   [self resetGate];
   [self stopMotionUpdates];
@@ -786,6 +860,13 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
   if (location == nil) {
     return;
   }
+  if (self.tracking) {
+    self.sessionFixCount += 1;
+    if (self.sessionFixCount == 1) {
+      [self emitDiagnostic:[NSString stringWithFormat:@"first fix delivered (accuracy %.0f m)",
+                                                      location.horizontalAccuracy]];
+    }
+  }
   NSDictionary *fix = [self dictionaryFromLocation:location];
   if (self.pendingResolve != nil) {
     RCTPromiseResolveBlock resolve = self.pendingResolve;
@@ -801,7 +882,13 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
     [self.locationManager startUpdatingLocation];
   }
   if (self.tracking) {
+    self.sessionEmitCount += 1;
     [self emitOnLocation:fix];
+    if (self.sessionEmitCount % 25 == 0) {
+      [self emitDiagnostic:[NSString stringWithFormat:@"fixes: delivered=%ld emitted=%ld",
+                                                      (long)self.sessionFixCount,
+                                                      (long)self.sessionEmitCount]];
+    }
   }
   // Every delivered fix is geofence evidence, including one that
   // arrived via significant-change monitoring or a one-shot request.

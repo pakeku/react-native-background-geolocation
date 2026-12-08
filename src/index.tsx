@@ -165,7 +165,11 @@ export function addLocationListener(
   return NativeBackgroundGeolocation.onLocation(listener);
 }
 
-/** Subscribe to native engine errors. Returns a subscription to remove. */
+/**
+ * Subscribe to native engine errors. Returns a subscription to remove.
+ * Events with code 0 are diagnostics, not errors: the engine
+ * narrating itself (session start, gate transitions, fix counters).
+ */
 export function addErrorListener(
   listener: (error: GeolocationError) => void
 ): ListenerSubscription {

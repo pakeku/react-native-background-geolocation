@@ -63,7 +63,12 @@ export type LocationFix = {
 };
 
 export type GeolocationError = {
-  /** 1 = permission denied, 2 = position unavailable, 3 = timeout. */
+  /**
+   * 1 = permission denied, 2 = position unavailable, 3 = timeout.
+   * 0 = diagnostic, not an error: the engine narrating itself
+   * (session start, gate transitions, fix counters) so an app can
+   * show what the engine did in its own logs.
+   */
   code: number;
   message: string;
 };
