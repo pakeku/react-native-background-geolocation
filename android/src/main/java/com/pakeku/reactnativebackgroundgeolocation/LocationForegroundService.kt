@@ -42,6 +42,8 @@ class LocationForegroundService : Service(), LocationListener {
   private var stopTimeoutMs = 0L
   private var gatePaused = false
   private var stillSinceMs: Long? = null
+  /** Session start floor: stillness before it never counts (see MotionGate). */
+  private var sessionStartMs = 0L
   private var activeProvider: String? = null
   private var activeIntervalMs = 5_000L
   private var activeDistanceFilter = 10f
@@ -91,6 +93,7 @@ class LocationForegroundService : Service(), LocationListener {
     activeProvider = provider
     activeIntervalMs = intervalMs
     activeDistanceFilter = distanceFilter
+    sessionStartMs = System.currentTimeMillis()
     resetGate()
     syncGeofencesIfChanged()
     return try {
@@ -129,8 +132,12 @@ class LocationForegroundService : Service(), LocationListener {
         if (gatePaused || stillSinceMs != null) {
           return
         }
-        stillSinceMs = timestampMs
-        val elapsed = System.currentTimeMillis() - timestampMs
+        // Clamp to the session floor, mirroring MotionGate: a report
+        // can describe stillness that began before this session, and
+        // that stillness must not exhaust the budget at start.
+        val since = maxOf(timestampMs, sessionStartMs)
+        stillSinceMs = since
+        val elapsed = System.currentTimeMillis() - since
         val remaining = (stopTimeoutMs - elapsed).coerceAtLeast(0L)
         val runnable = Runnable { pauseRecordingForStillness() }
         gateRunnable = runnable

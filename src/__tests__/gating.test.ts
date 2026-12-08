@@ -60,6 +60,49 @@ describe('MotionGate defaults (owner semantics: default 5, 0 disables)', () => {
   });
 });
 
+describe('MotionGate session floor (pre-session stillness)', () => {
+  it('does not pause at session start for stillness that began before it', () => {
+    // Regression: CoreMotion's first report after start() describes
+    // the CURRENT activity, timestamped with when it began — for a
+    // user who sat still for half an hour before pressing Start, the
+    // unclamped clock read that as 30 minutes of in-session stillness
+    // and closed the gate (GPS off) before the first fix arrived.
+    const gate = new MotionGate({ stopTimeoutMinutes: 5 });
+    gate.reset(T0);
+    const state = gate.observe(activity('still', T0 - 30 * MIN), T0);
+    expect(state.paused).toBe(false);
+    expect(state.changed).toBe(false);
+    expect(gate.paused).toBe(false);
+  });
+
+  it('counts stillness from the session start, not the activity start', () => {
+    const gate = new MotionGate({ stopTimeoutMinutes: 5 });
+    gate.reset(T0);
+    gate.observe(activity('still', T0 - 30 * MIN), T0);
+    expect(gate.tick(T0 + 5 * MIN - 1).paused).toBe(false);
+    const atTimeout = gate.tick(T0 + 5 * MIN);
+    expect(atTimeout.paused).toBe(true);
+    expect(atTimeout.changed).toBe(true);
+  });
+
+  it('still counts a late report of in-session stillness from its start', () => {
+    const gate = new MotionGate({ stopTimeoutMinutes: 5 });
+    gate.reset(T0);
+    // Stillness began two minutes into the session; the report is
+    // only observed at minute six. The clock runs from minute two.
+    const state = gate.observe(activity('still', T0 + 2 * MIN), T0 + 6 * MIN);
+    expect(state.paused).toBe(false);
+    expect(gate.tick(T0 + 7 * MIN).paused).toBe(true);
+  });
+
+  it('without a session floor, behavior is unchanged', () => {
+    const gate = new MotionGate({ stopTimeoutMinutes: 5 });
+    gate.reset();
+    const state = gate.observe(activity('still', T0 - 30 * MIN), T0);
+    expect(state.paused).toBe(true);
+  });
+});
+
 describe('MotionGate stillness clock', () => {
   it('keeps recording through stillness shorter than the timeout', () => {
     const gate = new MotionGate({ stopTimeoutMinutes: 5 });

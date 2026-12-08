@@ -17,6 +17,14 @@
  * resets the stillness clock, and it never resumes a closed gate.
  * Absence of information is not stillness, and it is not movement.
  *
+ * Stillness is only ever counted from inside the session. A 'still'
+ * report's timestamp is when the activity began, which can predate
+ * the session by hours (the user sat on the couch, then pressed
+ * Start): that earlier stillness is not the session's, and counting
+ * it closes the gate at the very moment recording begins. Engines
+ * call reset(sessionStartMs) when tracking starts; the clock is
+ * clamped to that floor.
+ *
  * The native engines implement this same policy where it matters —
  * only they can actually stop the GPS subscription while keeping the
  * motion stream alive to notice resumption. This class is the shared,
@@ -68,6 +76,8 @@ export class MotionGate {
   readonly stopTimeoutMs: number;
   private stillSince: number | null = null;
   private isPaused = false;
+  /** Session start floor: stillness before this instant never counts. */
+  private sessionStartMs: number | null = null;
 
   constructor(options: MotionGateOptions = {}) {
     const minutes = options.stopTimeoutMinutes ?? DEFAULT_STOP_TIMEOUT_MINUTES;
@@ -91,7 +101,13 @@ export class MotionGate {
     }
     if (activity.activity === 'still') {
       if (this.stillSince === null) {
-        this.stillSince = activity.timestamp;
+        // Clamp to the session floor: a report can describe stillness
+        // that began before tracking started, and that stillness is
+        // not the session's to count.
+        this.stillSince =
+          this.sessionStartMs != null
+            ? Math.max(activity.timestamp, this.sessionStartMs)
+            : activity.timestamp;
       }
       return this.evaluate(nowMs ?? activity.timestamp);
     }
@@ -117,10 +133,16 @@ export class MotionGate {
     return this.evaluate(nowMs);
   }
 
-  /** Back to a fresh session: recording, no stillness clock. */
-  reset(): void {
+  /**
+   * Back to a fresh session: recording, no stillness clock. Pass the
+   * session's start time so stillness that began before it is never
+   * counted (see the header note); engines call this when tracking
+   * starts.
+   */
+  reset(nowMs?: number): void {
     this.stillSince = null;
     this.isPaused = false;
+    this.sessionStartMs = nowMs ?? null;
   }
 
   private evaluate(nowMs: number): GateState {
@@ -174,5 +196,10 @@ export class GateController {
       this.sink(state.paused);
     }
     return state;
+  }
+
+  /** Fresh session; pass the session start so pre-session stillness is ignored. */
+  reset(nowMs?: number): void {
+    this.gate.reset(nowMs);
   }
 }

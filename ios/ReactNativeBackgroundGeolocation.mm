@@ -20,6 +20,8 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
 @property (nonatomic, assign) double stopTimeoutMinutes;
 /** True while the gate is closed: still too long, GPS updates stopped. */
 @property (nonatomic, assign) BOOL gatePaused;
+/** When the current tracking session began; the gate's floor. */
+@property (nonatomic, strong, nullable) NSDate *trackingStartedAt;
 @property (nonatomic, strong, nullable) NSTimer *stillTimer;
 @property (nonatomic, copy, nullable) RCTPromiseResolveBlock pendingResolve;
 @property (nonatomic, copy, nullable) RCTPromiseRejectBlock pendingReject;
@@ -156,8 +158,17 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
     }
     // CoreMotion timestamps an activity with its start, so stillness
     // may already be minutes old when the report arrives (including
-    // stillness that began before an app relaunch).
-    NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:startDate];
+    // stillness that began before an app relaunch). But stillness
+    // from BEFORE this session is not the session's to count: a user
+    // who sat on the couch for half an hour and then pressed Start
+    // would otherwise exhaust the whole budget instantly and close
+    // the gate before the first fix. Clamp the clock to the session.
+    NSDate *effectiveStart = startDate;
+    if (self.trackingStartedAt != nil &&
+        [effectiveStart compare:self.trackingStartedAt] == NSOrderedAscending) {
+      effectiveStart = self.trackingStartedAt;
+    }
+    NSTimeInterval elapsed = [[NSDate date] timeIntervalSinceDate:effectiveStart];
     NSTimeInterval remaining = self.stopTimeoutMinutes * 60 - elapsed;
     if (remaining <= 0) {
       [self pauseRecordingForStillness];
@@ -589,6 +600,7 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
   // stored; the documented default (5 minutes) applies to them.
   NSNumber *stopTimeout = [defaults objectForKey:kRNBGStopTimeoutKey];
   self.stopTimeoutMinutes = stopTimeout != nil ? stopTimeout.doubleValue : 5;
+  self.trackingStartedAt = [NSDate date];
   self.gatePaused = NO;
   [_locationManager startUpdatingLocation];
   [_locationManager startMonitoringSignificantLocationChanges];
@@ -647,6 +659,7 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
 
   auto stopTimeout = config.stopTimeout();
   self.stopTimeoutMinutes = stopTimeout.has_value() ? stopTimeout.value() : 5;
+  self.trackingStartedAt = [NSDate date];
   [self resetGate];
 
   [manager requestAlwaysAuthorization];
