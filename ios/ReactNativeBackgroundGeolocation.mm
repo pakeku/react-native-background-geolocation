@@ -60,6 +60,30 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
   return YES;
 }
 
+/**
+ * Every module method must run on the main queue. Without this
+ * override, React Native dispatches TurboModule methods on a shared
+ * GCD serial queue ("com.meta.react.turbomodulemanager.queue") whose
+ * threads have no run loop. CLLocationManager delivers its delegate
+ * callbacks on the run loop of the thread that created the manager
+ * and started its updates, so on that queue didUpdateLocations,
+ * didFailWithError, and didChangeAuthorization silently NEVER fire:
+ * continuous tracking emits zero fixes while everything else appears
+ * healthy (promises resolve, events emit, authorization reads fine).
+ * One-shot getCurrentPosition masked the failure because it resolves
+ * from the cached manager.location fast path, which needs no
+ * delegate callback. requiresMainQueueSetup above only covers module
+ * construction, not method invocation, which is why it was never
+ * enough on its own. Main-queue methods also put the module's
+ * NSTimers (the one-shot timeout, the gate timers) on a live run
+ * loop, and serialize all manager/delegate/state access on one
+ * thread.
+ */
+- (dispatch_queue_t)methodQueue
+{
+  return dispatch_get_main_queue();
+}
+
 - (CLLocationManager *)locationManager
 {
   if (!_locationManager) {
