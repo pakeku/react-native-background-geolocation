@@ -81,6 +81,12 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          # The emulator-runner action executes this script ONE LINE per
+          # /usr/bin/sh invocation, so every line must be self-contained:
+          # no multi-line if blocks (they die with "Syntax error: end of
+          # file unexpected") and no script-local variables carrying
+          # across lines ($PACKAGE works because it is job env). Keep
+          # each check on a single line.
           script: |
             adb install -r example/android/app/build/outputs/apk/debug/app-debug.apk
             adb logcat -c
@@ -89,17 +95,8 @@ jobs:
             adb shell screencap -p /sdcard/smoke.png
             adb pull /sdcard/smoke.png smoke-android.png || true
             adb logcat -d > logcat.txt
-            PID=$(adb shell pidof "$PACKAGE" || true)
-            if [ -z "$PID" ]; then
-              echo "FAIL: $PACKAGE is not running after launch"
-              exit 1
-            fi
-            echo "App process alive: pid $PID"
-            if grep -q "FATAL EXCEPTION" logcat.txt; then
-              echo "FAIL: fatal exception in logcat"
-              grep -A 20 "FATAL EXCEPTION" logcat.txt | head -40
-              exit 1
-            fi
+            adb shell pidof "$PACKAGE" || { echo "FAIL: $PACKAGE is not running after launch"; exit 1; }
+            if grep -q "FATAL EXCEPTION" logcat.txt; then echo "FAIL: fatal exception in logcat"; grep -A 20 "FATAL EXCEPTION" logcat.txt | head -40; exit 1; fi
             echo "SMOKE OK: launched with no fatal exception"
 
       - name: Upload diagnostics
