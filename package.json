@@ -1,6 +1,6 @@
 {
   "name": "@nobody-os/react-native-background-geolocation",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Open-source background geolocation for React Native: continuous background location tracking for iOS and Android, MIT licensed.",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",
