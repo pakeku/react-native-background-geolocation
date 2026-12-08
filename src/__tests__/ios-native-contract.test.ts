@@ -29,3 +29,32 @@ describe('iOS native contract', () => {
     );
   });
 });
+
+/**
+ * Explicit codegen registration: package.json's codegenConfig must map
+ * the module name to its iOS class under ios.modulesProvider, so the
+ * codegen-generated RCTModuleProviders.mm carries a real moduleMapping
+ * entry for this library. Without it the mapping is empty and runtime
+ * registration silently relies on RCTTurboModuleManager's
+ * NSClassFromString fallback — it works (proven in the field), but the
+ * explicit entry is the registration RN's codegen is designed around,
+ * and this test keeps it from quietly disappearing.
+ */
+const pkg = JSON.parse(
+  readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8')
+);
+
+describe('iOS codegen registration contract', () => {
+  it('declares ios.modulesProvider mapping the module name to its class', () => {
+    expect(pkg.codegenConfig?.ios?.modulesProvider).toEqual({
+      ReactNativeBackgroundGeolocation: 'ReactNativeBackgroundGeolocation',
+    });
+  });
+
+  it('maps to the class the native implementation actually provides', () => {
+    expect(mm).toMatch(/@implementation ReactNativeBackgroundGeolocation\b/);
+    expect(mm).toMatch(
+      /\+ \(NSString \*\)moduleName\s*\{\s*return @"ReactNativeBackgroundGeolocation";/
+    );
+  });
+});

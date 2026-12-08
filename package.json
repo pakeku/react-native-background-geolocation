@@ -111,6 +111,11 @@
     "jsSrcsDir": "src",
     "android": {
       "javaPackageName": "com.pakeku.reactnativebackgroundgeolocation"
+    },
+    "ios": {
+      "modulesProvider": {
+        "ReactNativeBackgroundGeolocation": "ReactNativeBackgroundGeolocation"
+      }
     }
   },
   "prettier": {
