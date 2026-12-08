@@ -1,4 +1,5 @@
 import NativeBackgroundGeolocation, {
+  type EngineDiagnostics,
   type Geofence,
   type GeofenceEvent,
   type GeolocationConfig,
@@ -9,6 +10,7 @@ import NativeBackgroundGeolocation, {
 } from './NativeReactNativeBackgroundGeolocation';
 
 export type {
+  EngineDiagnostics,
   Geofence,
   GeofenceEvent,
   GeolocationConfig,
@@ -120,6 +122,17 @@ export function isTracking(): Promise<boolean> {
 }
 
 /**
+ * The engine's own account of itself, over the promise channel:
+ * start/stop counts, emit counts, and (iOS) whether the event
+ * channel is bound to the running instance. Deliberately a method,
+ * not an event: it stays readable when the event path is the thing
+ * that is broken.
+ */
+export function getDiagnostics(): Promise<EngineDiagnostics> {
+  return NativeBackgroundGeolocation.getDiagnostics();
+}
+
+/**
  * Register a circular region to watch for entries and exits, or
  * replace the region already registered under the same id (which
  * resets its state, so its next determination is silent again).
@@ -216,6 +229,7 @@ export default {
   stop,
   getCurrentPosition,
   isTracking,
+  getDiagnostics,
   addGeofence,
   addGeofences,
   removeGeofence,

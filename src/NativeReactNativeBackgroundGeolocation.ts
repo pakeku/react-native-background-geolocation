@@ -62,6 +62,30 @@ export type LocationFix = {
   isMock?: boolean;
 };
 
+export type EngineDiagnostics = {
+  /**
+   * iOS only: whether the codegen EventEmitter callback is bound to
+   * the running native instance — i.e. whether a SpecJSI was ever
+   * constructed against it, so native events have somewhere to go.
+   * False after start() means the instance executing methods is not
+   * the instance JS events are bound to (or none is). Android's
+   * emitter has no equivalent signal and omits the field.
+   */
+  eventChannelAttached?: boolean;
+  /** Times start() has run on this native instance. */
+  startCount: number;
+  /** Times stop() has run on this native instance. */
+  stopCount: number;
+  /** Times the engine emitted on its error/diagnostic channel. */
+  errorsEmitted: number;
+  /** Times the engine emitted a location fix while tracking. */
+  locationsEmitted: number;
+  /** Whether tracking is currently running. */
+  tracking: boolean;
+  /** Location authorization at query time (same strings as ProviderState). */
+  authorization: string;
+};
+
 export type GeolocationError = {
   /**
    * 1 = permission denied, 2 = position unavailable, 3 = timeout.
@@ -150,6 +174,14 @@ export interface Spec extends TurboModule {
   getCurrentPosition(): Promise<LocationFix>;
   /** Whether native tracking is currently running. */
   isTracking(): Promise<boolean>;
+  /**
+   * The engine's own account of itself, over the promise channel:
+   * start/stop counts, emit counts, and (iOS) whether the event
+   * channel JS listens on is bound to this instance. Exists so a
+   * dead event path can be diagnosed even when events themselves
+   * are the thing that is broken.
+   */
+  getDiagnostics(): Promise<EngineDiagnostics>;
 
   /** Register a circular region to watch, or replace one by id. */
   addGeofence(geofence: Geofence): Promise<void>;

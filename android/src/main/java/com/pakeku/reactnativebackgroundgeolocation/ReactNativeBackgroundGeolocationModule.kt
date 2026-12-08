@@ -1,8 +1,10 @@
 package com.pakeku.reactnativebackgroundgeolocation
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -36,6 +38,16 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
   @Volatile
   private var tracking = false
 
+  /** Lifetime counters for getDiagnostics (never reset per session). */
+  @Volatile
+  private var startCount = 0
+  @Volatile
+  private var stopCount = 0
+  @Volatile
+  private var errorsEmitted = 0
+  @Volatile
+  private var locationsEmitted = 0
+
   private var pendingPromise: Promise? = null
   private var singleShot = false
 
@@ -48,6 +60,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
   private val geofenceRegistry = LinkedHashMap<String, GeofenceDefinition>()
 
   override fun start(config: ReadableMap, promise: Promise) {
+    startCount += 1
     val manager = locationManager
     if (manager == null) {
       promise.reject("E_UNAVAILABLE", "LocationManager is not available on this device")
@@ -127,6 +140,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
   }
 
   override fun stop(promise: Promise) {
+    stopCount += 1
     reactApplicationContext.stopService(
       Intent(reactApplicationContext, LocationForegroundService::class.java)
     )
@@ -174,6 +188,39 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
 
   override fun isTracking(promise: Promise) {
     promise.resolve(tracking || LocationForegroundService.running)
+  }
+
+  /**
+   * The engine's account of itself over the promise channel (see the
+   * spec). Android omits eventChannelAttached: its emitter binding
+   * has no equivalent per-instance signal to report.
+   */
+  override fun getDiagnostics(promise: Promise) {
+    val map = Arguments.createMap()
+    map.putDouble("startCount", startCount.toDouble())
+    map.putDouble("stopCount", stopCount.toDouble())
+    map.putDouble("errorsEmitted", errorsEmitted.toDouble())
+    map.putDouble("locationsEmitted", locationsEmitted.toDouble())
+    map.putBoolean("tracking", tracking || LocationForegroundService.running)
+    map.putString("authorization", authorizationState())
+    promise.resolve(map)
+  }
+
+  private fun authorizationState(): String {
+    val context = reactApplicationContext
+    val fineGranted =
+      context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+    if (!fineGranted) {
+      return "denied"
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val backgroundGranted =
+        context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+          PackageManager.PERMISSION_GRANTED
+      return if (backgroundGranted) "always" else "whenInUse"
+    }
+    return "always"
   }
 
   override fun addGeofence(geofence: ReadableMap, promise: Promise) {
@@ -277,6 +324,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
       }
     }
     if (tracking) {
+      locationsEmitted += 1
       emitOnLocation(map)
     }
   }
@@ -327,6 +375,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
   }
 
   private fun emitError(code: Int, message: String) {
+    errorsEmitted += 1
     val map = Arguments.createMap()
     map.putInt("code", code)
     map.putString("message", message)

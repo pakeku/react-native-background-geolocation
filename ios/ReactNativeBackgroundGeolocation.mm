@@ -11,6 +11,8 @@ static NSString *const kRNBGStopTimeoutKey = @"RNBG.stopTimeout";
 static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
 
 @interface ReactNativeBackgroundGeolocation () <CLLocationManagerDelegate>
+/** Counted emit on the error/diagnostic channel (see getDiagnostics). */
+- (void)emitErrorCode:(NSInteger)code message:(NSString *)message;
 @property (nonatomic, strong) CLLocationManager *locationManager;
 @property (nonatomic, strong) CMMotionActivityManager *motionManager;
 @property (nonatomic, copy, nullable) NSString *lastMotionActivity;
@@ -27,6 +29,11 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
 @property (nonatomic, assign) NSInteger sessionFixCount;
 /** Fixes handed to JS (emitOnLocation) since the session started. */
 @property (nonatomic, assign) NSInteger sessionEmitCount;
+/** Lifetime counters for getDiagnostics (never reset per session). */
+@property (nonatomic, assign) NSInteger startCount;
+@property (nonatomic, assign) NSInteger stopCount;
+@property (nonatomic, assign) NSInteger errorsEmitted;
+@property (nonatomic, assign) NSInteger lifetimeLocationsEmitted;
 /**
  * Repeating one-shot probe while the gate is closed. Significant-
  * change monitoring alone reopens the gate only after ~500 m of
@@ -219,7 +226,18 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
  */
 - (void)emitDiagnostic:(NSString *)message
 {
-  [self emitOnError:@{@"code" : @(0), @"message" : message}];
+  [self emitErrorCode:0 message:message];
+}
+
+/**
+ * Every error-channel emit funnels through here so getDiagnostics
+ * can count them: if the count climbs while JS hears nothing, the
+ * loss is downstream of the native engine, not inside it.
+ */
+- (void)emitErrorCode:(NSInteger)code message:(NSString *)message
+{
+  self.errorsEmitted += 1;
+  [self emitOnError:@{@"code" : @(code), @"message" : message}];
 }
 
 - (void)pauseRecordingForStillness
@@ -707,13 +725,14 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
     self.pendingReject(@"E_TIMEOUT", @"Position request timed out", nil);
   }
   [self clearPending];
-  [self emitOnError:@{@"code" : @(3), @"message" : @"Position request timed out"}];
+  [self emitErrorCode:3 message:@"Position request timed out"];
 }
 
 - (void)start:(JS::NativeReactNativeBackgroundGeolocation::GeolocationConfig &)config
       resolve:(RCTPromiseResolveBlock)resolve
        reject:(RCTPromiseRejectBlock)reject
 {
+  self.startCount += 1;
   CLLocationManager *manager = self.locationManager;
 
   NSString *profile = config.desiredAccuracy();
@@ -755,6 +774,7 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
 
 - (void)stop:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
 {
+  self.stopCount += 1;
   [self.locationManager stopUpdatingLocation];
   [self.locationManager stopMonitoringSignificantLocationChanges];
   self.locationManager.showsBackgroundLocationIndicator = NO;
@@ -793,6 +813,27 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
 - (void)isTracking:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
 {
   resolve(@(self.tracking));
+}
+
+/**
+ * The engine's account of itself, served over the promise channel
+ * precisely because that channel is independent of the event path
+ * it describes. eventChannelAttached reads the SpecBase ivar the
+ * generated SpecJSI sets when it is constructed against this
+ * instance: false means methods are executing on an instance no
+ * event subscriber was ever bound to.
+ */
+- (void)getDiagnostics:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+{
+  resolve(@{
+    @"eventChannelAttached" : @(_eventEmitterCallback != nullptr),
+    @"startCount" : @(self.startCount),
+    @"stopCount" : @(self.stopCount),
+    @"errorsEmitted" : @(self.errorsEmitted),
+    @"locationsEmitted" : @(self.lifetimeLocationsEmitted),
+    @"tracking" : @(self.tracking),
+    @"authorization" : [self providerStateDictionary][@"authorization"],
+  });
 }
 
 - (void)addGeofence:(JS::NativeReactNativeBackgroundGeolocation::Geofence &)geofence
@@ -883,6 +924,7 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
   }
   if (self.tracking) {
     self.sessionEmitCount += 1;
+    self.lifetimeLocationsEmitted += 1;
     [self emitOnLocation:fix];
     if (self.sessionEmitCount % 25 == 0) {
       [self emitDiagnostic:[NSString stringWithFormat:@"fixes: delivered=%ld emitted=%ld",
@@ -925,7 +967,7 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
     [self clearPending];
     reject(@"E_LOCATION", message, error);
   }
-  [self emitOnError:@{@"code" : @(2), @"message" : message}];
+  [self emitErrorCode:2 message:message];
 }
 
 - (NSDictionary *)providerStateDictionary
@@ -975,7 +1017,7 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
       [self clearPending];
       reject(@"E_PERMISSION", @"Location permission not granted", nil);
     }
-    [self emitOnError:@{@"code" : @(1), @"message" : @"Location permission not granted"}];
+    [self emitErrorCode:1 message:@"Location permission not granted"];
   }
 }
 

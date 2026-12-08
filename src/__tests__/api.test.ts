@@ -14,6 +14,7 @@ import BackgroundGeolocation, {
   addMotionListener,
   addProviderListener,
   getCurrentPosition,
+  getDiagnostics,
   getGeofences,
   isTracking,
   removeAllGeofences,
@@ -42,6 +43,17 @@ jest.mock('../NativeReactNativeBackgroundGeolocation', () => ({
       })
     ),
     isTracking: jest.fn(() => Promise.resolve(true)),
+    getDiagnostics: jest.fn(() =>
+      Promise.resolve({
+        eventChannelAttached: true,
+        startCount: 2,
+        stopCount: 1,
+        errorsEmitted: 5,
+        locationsEmitted: 42,
+        tracking: true,
+        authorization: 'always',
+      })
+    ),
     addGeofence: jest.fn(() => Promise.resolve()),
     addGeofences: jest.fn(() => Promise.resolve()),
     removeGeofence: jest.fn(() => Promise.resolve()),
@@ -125,6 +137,19 @@ describe('getCurrentPosition / isTracking', () => {
   it('returns the native tracking state', async () => {
     await expect(isTracking()).resolves.toBe(true);
     expect(native.isTracking).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns the native engine diagnostics untouched', async () => {
+    await expect(getDiagnostics()).resolves.toEqual({
+      eventChannelAttached: true,
+      startCount: 2,
+      stopCount: 1,
+      errorsEmitted: 5,
+      locationsEmitted: 42,
+      tracking: true,
+      authorization: 'always',
+    });
+    expect(native.getDiagnostics).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -211,6 +236,7 @@ describe('default export', () => {
     expect(BackgroundGeolocation.stop).toBe(stop);
     expect(BackgroundGeolocation.getCurrentPosition).toBe(getCurrentPosition);
     expect(BackgroundGeolocation.isTracking).toBe(isTracking);
+    expect(BackgroundGeolocation.getDiagnostics).toBe(getDiagnostics);
     expect(BackgroundGeolocation.addLocationListener).toBe(addLocationListener);
     expect(BackgroundGeolocation.addErrorListener).toBe(addErrorListener);
     expect(BackgroundGeolocation.addMotionListener).toBe(addMotionListener);
