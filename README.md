@@ -247,6 +247,11 @@ tracker. The short version:
 - **v0.4:** Geofencing events, free like everything else here.
 - Geofencing aside: GPX import/export helpers and a MapLibre-based
   example with live route drawing are also on the list.
+- **Next, parity where it counts** (tracked as issues):
+  - [`setConfig`](https://github.com/pakeku/react-native-background-geolocation/issues/19) — retune a running engine in place, no stop/start cycle.
+  - [`changePace`](https://github.com/pakeku/react-native-background-geolocation/issues/20) — a manual override of the motion gate, for when the user knows better than the sensors.
+  - [Odometer](https://github.com/pakeku/react-native-background-geolocation/issues/21) — a native cumulative distance counter that survives restarts.
+  - [`requestTemporaryFullAccuracy`](https://github.com/pakeku/react-native-background-geolocation/issues/22) — the iOS prompt that upgrades reduced accuracy for a stated purpose, like recording a workout.
 
 ## Development
 
