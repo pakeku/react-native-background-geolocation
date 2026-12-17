@@ -313,8 +313,13 @@ adb emu geo fix "$INSIDE_LON" "$INSIDE_LAT" ||
   fail "could not set simulated location after kill"
 
 echo "== Waiting for the OS enter transition in logcat (JS down)"
+# ~360s, not 180s: the emulator's fused service crashes shortly
+# after the kill in every run and only restarts ~190-280s later.
+# The wait has to outlast the crash + restart, with the inside fix
+# re-injected throughout, or the engine never gets a location to
+# evaluate while the app is down.
 enter_seen=0
-for attempt in $(seq 1 36); do
+for attempt in $(seq 1 72); do
   if log_has "OS geofence enter demo-os"; then
     enter_seen=1
     break
@@ -328,7 +333,7 @@ if [ "$enter_seen" != 1 ]; then
   # down for minutes, and a GMS restart can drop the OS set).
   # Relaunching re-registers from the persisted registry via the
   # module init reconciliation, then the kill/inject/wait repeats.
-  echo "== No enter in ~180s: one recovery round (relaunch to re-register, kill, re-inject)"
+  echo "== No enter in ~360s: one recovery round (relaunch to re-register, kill, re-inject)"
   adb shell am start -n "$PACKAGE/.MainActivity"
   sleep 10
   reregistered=0
@@ -357,7 +362,7 @@ if [ "$enter_seen" != 1 ]; then
   fi
   adb emu geo fix "$INSIDE_LON" "$INSIDE_LAT" ||
     fail "could not set simulated location on recovery round"
-  for attempt in $(seq 1 36); do
+  for attempt in $(seq 1 72); do
     if log_has "OS geofence enter demo-os"; then
       enter_seen=1
       break
@@ -367,7 +372,7 @@ if [ "$enter_seen" != 1 ]; then
   done
 fi
 [ "$enter_seen" = 1 ] ||
-  fail "no OS geofence enter in logcat within ~180s x2 (wake path did not fire)"
+  fail "no OS geofence enter in logcat within ~360s x2 (wake path did not fire)"
 echo "  enter transition delivered to the receiver with JS down:"
 adb logcat -d 2>/dev/null | grep -F "OS geofence enter demo-os" | tail -1
 
