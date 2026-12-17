@@ -17,11 +17,13 @@
 #   1. Register the demo OS geofence in the example app with tracking
 #      never started. The module registers it with the OS
 #      (GeofencingClient) and logs the registration.
-#   2. Kill the app process with `adb root` + `kill` (NOT `am
-#      force-stop`: force-stop marks the package stopped and the
-#      system will not deliver broadcasts to it, which is the
-#      user-force-kill case, not the system-kill case). No foreground
-#      service is running: tracking is off.
+#   2. Kill the app process with `am kill` after moving it to the
+#      background (NOT `am force-stop`: force-stop marks the package
+#      stopped and the system will not deliver broadcasts to it,
+#      which is the user-force-kill case, not the system-kill case).
+#      `am kill` SIGKILLs background processes without the stopped
+#      flag, and needs no root — `adb root` does not exist on the
+#      Play Store image.
 #   3. Inject a geo fix inside the region. The OS delivers the enter
 #      transition to the broadcast receiver in a fresh process — the
 #      receiver logs it and persists the event (JS is down).
@@ -124,6 +126,38 @@ log_has() {
   adb logcat -d 2>/dev/null | grep -Fq "$1"
 }
 
+# Kill the app the way the system kills a backgrounded app: move
+# it to the background, then `am kill` (SIGKILL via
+# killBackgroundProcesses, no stopped flag, so the OS still
+# delivers geofence broadcasts — unlike `am force-stop`). Needs no
+# root, so it works on the Play Store image too. Falls back to
+# `kill -9` via adb root on userdebug images.
+kill_app() {
+  adb shell input keyevent KEYCODE_HOME
+  sleep 2
+  adb shell am kill "$PACKAGE" >/dev/null 2>&1
+  sleep 5
+  if [ -z "$(adb shell pidof "$PACKAGE" | tr -d '\r')" ]; then
+    return 0
+  fi
+  # am kill only kills background processes; if the app is somehow
+  # still foreground, retry once after another HOME press.
+  adb shell input keyevent KEYCODE_HOME
+  sleep 2
+  adb shell am kill "$PACKAGE" >/dev/null 2>&1
+  sleep 5
+  if [ -z "$(adb shell pidof "$PACKAGE" | tr -d '\r')" ]; then
+    return 0
+  fi
+  local pid
+  pid="$(adb shell pidof "$PACKAGE" | tr -d '\r')"
+  [ -n "$pid" ] || return 0
+  adb root >/dev/null 2>&1 || return 1
+  adb shell kill -9 "$pid"
+  sleep 5
+  [ -z "$(adb shell pidof "$PACKAGE" | tr -d '\r')" ]
+}
+
 echo "== Installing $APK"
 adb install -r "$APK"
 
@@ -188,8 +222,7 @@ echo "== Killing the app process (system-kill simulation, not force-stop)"
 old_pid="$(adb shell pidof "$PACKAGE" | tr -d '\r')"
 [ -n "$old_pid" ] || fail "no pid for $PACKAGE before kill"
 echo "  old pid: $old_pid"
-adb root >/dev/null 2>&1 || fail "adb root failed (needs a userdebug emulator)"
-adb shell kill -9 "$old_pid" || fail "could not kill $old_pid"
+kill_app || fail "could not kill $old_pid"
 sleep 5
 # Tracking is off: no foreground service may be running, and the
 # process must stay dead until the OS wakes it for the transition.
@@ -243,7 +276,7 @@ if [ "$enter_seen" != 1 ]; then
   echo "  killing the app process again"
   old_pid="$(adb shell pidof "$PACKAGE" | tr -d '\r')"
   [ -n "$old_pid" ] || fail "no pid for $PACKAGE before second kill"
-  adb shell kill -9 "$old_pid" || fail "could not kill $old_pid on recovery round"
+  kill_app || fail "could not kill $old_pid on recovery round"
   sleep 5
   if [ -n "$(adb shell pidof "$PACKAGE" | tr -d '\r')" ]; then
     fail "app process came back after second kill with tracking off"
