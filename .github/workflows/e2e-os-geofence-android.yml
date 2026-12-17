@@ -68,7 +68,16 @@ jobs:
         uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
         with:
           api-level: 34
-          target: google_apis
+          # Play Store image on purpose: on the google_apis image
+          # the bundled Play Services (23.18.18) never produces a
+          # fused location from emulated GPS fixes
+          # (getLastLocation() stays null, the fused service
+          # crashes), so GeofencingClient can never evaluate a
+          # transition and the wake path cannot fire. The Play
+          # Store image ships a newer, self-updating Play
+          # Services whose fused provider works with the
+          # emulator's GPS.
+          target: google_apis_playstore
           arch: x86_64
           profile: pixel_6
           disable-animations: true
