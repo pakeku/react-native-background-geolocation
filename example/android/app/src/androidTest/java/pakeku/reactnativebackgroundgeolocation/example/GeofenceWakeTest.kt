@@ -3,6 +3,7 @@ package pakeku.reactnativebackgroundgeolocation.example
 import android.content.Context
 import android.content.Intent
 import android.location.Location
+import android.os.Parcel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.gms.location.Geofence
@@ -24,9 +25,10 @@ import org.junit.runner.RunWith
  * wake path.
  *
  * The intent is built with the exact extras GeofencingClient puts
- * on a real transition (keys verified against
- * play-services-location 21.3.0). The live half — the OS
- * evaluating a real crossing and delivering it — is proven by the
+ * on a real transition (keys and value shapes verified against
+ * play-services-location 21.3.0, including that geofence_list is
+ * an ArrayList of marshalled Geofence Parcels, one byte[] per
+ * region). The live half — the OS evaluating a real crossing and delivering it — is proven by the
  * E2E's Phase 1; this test proves the stored half, which the
  * emulator's fused starvation after process death keeps the E2E
  * from observing end to end (no active high-accuracy fused client
@@ -70,15 +72,32 @@ class GeofenceWakeTest {
       accuracy = 10f
       time = System.currentTimeMillis()
     }
+    // The geofence_list extra is an ArrayList with one marshalled
+    // Geofence Parcel per triggering region (byte[]), not a list of
+    // request IDs: GeofencingEvent.fromIntent unmarshalls each
+    // entry and rebuilds the Geofence from it. Build the entry the
+    // same way the OS does.
+    val geofence = Geofence.Builder()
+      .setRequestId("wake-test")
+      .setCircularRegion(42.373, -71.05, 200f)
+      .setExpirationDuration(Geofence.NEVER_EXPIRE)
+      .setTransitionTypes(
+        Geofence.GEOFENCE_TRANSITION_ENTER or Geofence.GEOFENCE_TRANSITION_EXIT,
+      )
+      .build()
+    val parcel = Parcel.obtain()
+    geofence.writeToParcel(parcel, 0)
+    val geofenceBytes = parcel.marshall()
+    parcel.recycle()
     val intent = Intent(context, GeofenceBroadcastReceiver::class.java).apply {
       action = OsGeofenceManager.ACTION_GEOFENCE_TRANSITION
       putExtra(
         "com.google.android.location.intent.extra.transition",
         Geofence.GEOFENCE_TRANSITION_ENTER,
       )
-      putStringArrayListExtra(
+      putExtra(
         "com.google.android.location.intent.extra.geofence_list",
-        arrayListOf("wake-test"),
+        arrayListOf(geofenceBytes),
       )
       putExtra(
         "com.google.android.location.intent.extra.triggering_location",
