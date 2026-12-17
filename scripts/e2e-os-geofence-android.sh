@@ -215,8 +215,52 @@ for attempt in $(seq 1 36); do
   adb emu geo fix "$INSIDE_LON" "$INSIDE_LAT" || true
   sleep 5
 done
+if [ "$enter_seen" != 1 ]; then
+  # One bounded recovery round: the emulator's Play Services
+  # location stack is flaky (the fused service can crash and stay
+  # down for minutes, and a GMS restart can drop the OS set).
+  # Relaunching re-registers from the persisted registry via the
+  # module init reconciliation, then the kill/inject/wait repeats.
+  echo "== No enter in ~180s: one recovery round (relaunch to re-register, kill, re-inject)"
+  adb shell am start -n "$PACKAGE/.MainActivity"
+  sleep 10
+  reregistered=0
+  for attempt in $(seq 1 6); do
+    if log_has "OS geofences registered: 1 regions"; then
+      reregistered=1
+      break
+    fi
+    sleep 5
+  done
+  [ "$reregistered" = 1 ] ||
+    fail "no OS geofence re-registration in logcat on relaunch"
+  # Re-arm a clean crossing: drive the device outside first (any
+  # exit fires live while the app is up, never persisted), so the
+  # inside injection after the kill is a fresh boundary crossing.
+  echo "  re-registered; driving the device outside before the second kill"
+  adb emu geo fix "$OUTSIDE_LON" "$OUTSIDE_LAT" || true
+  sleep 10
+  echo "  killing the app process again"
+  old_pid="$(adb shell pidof "$PACKAGE" | tr -d '\r')"
+  [ -n "$old_pid" ] || fail "no pid for $PACKAGE before second kill"
+  adb shell kill -9 "$old_pid" || fail "could not kill $old_pid on recovery round"
+  sleep 5
+  if [ -n "$(adb shell pidof "$PACKAGE" | tr -d '\r')" ]; then
+    fail "app process came back after second kill with tracking off"
+  fi
+  adb emu geo fix "$INSIDE_LON" "$INSIDE_LAT" ||
+    fail "could not set simulated location on recovery round"
+  for attempt in $(seq 1 36); do
+    if log_has "OS geofence enter demo-os"; then
+      enter_seen=1
+      break
+    fi
+    adb emu geo fix "$INSIDE_LON" "$INSIDE_LAT" || true
+    sleep 5
+  done
+fi
 [ "$enter_seen" = 1 ] ||
-  fail "no OS geofence enter in logcat within ~180s (wake path did not fire)"
+  fail "no OS geofence enter in logcat within ~180s x2 (wake path did not fire)"
 echo "  enter transition delivered to the receiver with JS down:"
 adb logcat -d 2>/dev/null | grep -F "OS geofence enter demo-os" | tail -1
 

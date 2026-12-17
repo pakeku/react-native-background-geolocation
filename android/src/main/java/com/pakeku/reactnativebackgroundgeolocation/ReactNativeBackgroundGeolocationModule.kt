@@ -73,6 +73,15 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
       }
     }
     syncGeofencesToService()
+    // Reconcile the OS set on (re)launch: the registration is held
+    // by Play Services, not by this process, so a GMS restart (or a
+    // force-stop and relaunch) can lose it while the persisted
+    // registry survives. Re-register whenever the service is not
+    // running; when it is, the evaluator owns regions. The module's
+    // own tracking flag is stale in a fresh process, so the service
+    // companion's live state decides here.
+    tracking = LocationForegroundService.running
+    syncOsGeofences()
     // Live OS-geofence delivery while JS is up: the broadcast
     // receiver emits through this sink; when it is null (module not
     // created yet) the receiver persists the event instead.
