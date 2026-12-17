@@ -285,6 +285,13 @@ done
   fail "no live OS geofence exit in ~180s (engine did not re-arm outside)"
 echo "  live exit delivered: engine re-armed outside"
 
+# Clear logcat before the kill: the Phase 1 live enter/exit lines
+# must not satisfy the Phase 2 wait, which looks for the same
+# strings. Without this the wait passes instantly on the stale
+# live-enter line and the pending check then correctly finds
+# nothing — a false pass that hides a missing wake.
+adb logcat -c
+
 echo "== Phase 2: killing the app process (system-kill simulation, not force-stop)"
 old_pid="$(adb shell pidof "$PACKAGE" | tr -d '\r')"
 [ -n "$old_pid" ] || fail "no pid for $PACKAGE before kill"
