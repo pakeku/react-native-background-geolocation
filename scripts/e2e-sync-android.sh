@@ -17,7 +17,11 @@
 # The proof, step by step:
 #   1. Enable sync in the example app (batchSize 1, so every fix
 #      uploads as it lands) and start tracking; a geo fix must arrive
-#      at the catcher — the JS-alive path.
+#      at the catcher — the JS-alive path. The geo fix is injected
+#      before starting tracking and re-injected while polling, exactly
+#      as scripts/smoke-android.sh does: a single post-start
+#      injection was observed to deliver nothing in 90s, while the
+#      smoke pattern delivers reliably.
 #   2. Kill the app process with `adb root` + `kill` (NOT `am
 #      force-stop`: force-stop marks the package stopped and the
 #      system will not restart it, which is the user-force-kill case,
@@ -117,20 +121,6 @@ catcher_count() {
   [ -f "$CATCHER_LOG" ] && grep -c '"method": "POST"' "$CATCHER_LOG" || echo 0
 }
 
-# Wait up to $1 seconds for the catcher to have logged more than $2 POSTs.
-wait_for_catcher_post() { # wait_for_catcher_post <timeout_s> <previous_count>
-  local timeout_s="$1" previous="$2"
-  local waited=0
-  while [ "$waited" -lt "$timeout_s" ]; do
-    if [ "$(catcher_count)" -gt "$previous" ]; then
-      return 0
-    fi
-    sleep 5
-    waited=$((waited + 5))
-  done
-  return 1
-}
-
 echo "== Installing $APK"
 adb install -r "$APK"
 
@@ -145,6 +135,15 @@ echo "== Launching $PACKAGE"
 adb shell am start -n "$PACKAGE/.MainActivity"
 sleep 10
 
+# Inject the simulated location BEFORE starting tracking, exactly as
+# scripts/smoke-android.sh does: the emulator's GPS provider only
+# reliably delivers a fix to a listener that registers after the fix
+# is set (and the smoke test re-injects in its poll loop). A single
+# post-start injection was observed to deliver nothing in 90s.
+echo "== Setting simulated location (lon $GEO_LON, lat $GEO_LAT)"
+adb emu geo fix "$GEO_LON" "$GEO_LAT" ||
+  fail "could not set simulated location with adb emu geo fix"
+
 echo "== Enabling sync (batchSize 1 in the demo)"
 tap_button "Enable sync"
 
@@ -152,14 +151,38 @@ echo "== Tapping 'Start tracking'"
 tap_button "Start tracking"
 sleep 3
 
-echo "== Setting simulated location (lon $GEO_LON, lat $GEO_LAT)"
-adb emu geo fix "$GEO_LON" "$GEO_LAT" ||
-  fail "could not set simulated location with adb emu geo fix"
+# Wait for the app UI to show a fix, re-injecting every 5s like the
+# smoke test. This gates the catcher assertion: if no fix ever
+# arrives, the failure is location delivery, not sync.
+echo "== Waiting for a fix in the UI"
+fix_seen=0
+for attempt in $(seq 1 12); do
+  if dump_ui; then
+    if grep -Eq "Fixes recorded: [1-9]" "$DUMP_XML" &&
+      grep -q "$EXPECT_LAT" "$DUMP_XML"; then
+      fix_seen=1
+      break
+    fi
+  fi
+  adb emu geo fix "$GEO_LON" "$GEO_LAT" || true
+  sleep 5
+done
+[ "$fix_seen" = 1 ] ||
+  fail "no location fix in UI after ~60s (location delivery, not sync)"
 
 echo "== Waiting for the first batch at the catcher (JS alive)"
 before_count="$(catcher_count)"
-wait_for_catcher_post 90 "$before_count" ||
-  fail "no batch reached the catcher within 90s (JS-alive path)"
+catcher_seen=0
+for attempt in $(seq 1 12); do
+  if [ "$(catcher_count)" -gt "$before_count" ]; then
+    catcher_seen=1
+    break
+  fi
+  adb emu geo fix "$GEO_LON" "$GEO_LAT" || true
+  sleep 5
+done
+[ "$catcher_seen" = 1 ] ||
+  fail "no batch reached the catcher within ~60s (JS-alive path)"
 echo "  catcher received batch 1:"
 tail -1 "$CATCHER_LOG"
 
@@ -197,8 +220,17 @@ adb emu geo fix "$GEO_LON" "$GEO_LAT" ||
 
 echo "== Waiting for the second batch at the catcher (JS down)"
 before_count="$(catcher_count)"
-wait_for_catcher_post 90 "$before_count" ||
-  fail "no batch reached the catcher within 90s after the kill (JS-down path)"
+catcher_seen=0
+for attempt in $(seq 1 18); do
+  if [ "$(catcher_count)" -gt "$before_count" ]; then
+    catcher_seen=1
+    break
+  fi
+  adb emu geo fix "$GEO_LON" "$GEO_LAT" || true
+  sleep 5
+done
+[ "$catcher_seen" = 1 ] ||
+  fail "no batch reached the catcher within ~90s after the kill (JS-down path)"
 echo "  catcher received batch 2:"
 tail -1 "$CATCHER_LOG"
 
