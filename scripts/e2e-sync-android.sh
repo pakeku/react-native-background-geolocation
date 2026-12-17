@@ -121,6 +121,60 @@ catcher_count() {
   [ -f "$CATCHER_LOG" ] && grep -c '"method": "POST"' "$CATCHER_LOG" || echo 0
 }
 
+# True when the NEWEST catcher batch carries a fix within 0.001
+# degrees of the injected coordinates (used after the kill, where
+# the whole-log check would pass trivially on the pre-kill batch).
+catcher_last_has_fix() {
+  EXPECT_LAT_NUM="$GEO_LAT" EXPECT_LON_NUM="$GEO_LON" CATCHER_LOG="$CATCHER_LOG" python3 - <<'PY'
+import json, os, sys
+
+lat, lon = float(os.environ["EXPECT_LAT_NUM"]), float(os.environ["EXPECT_LON_NUM"])
+try:
+    with open(os.environ["CATCHER_LOG"], encoding="utf-8") as f:
+        lines = f.readlines()
+except OSError:
+    sys.exit(1)
+if not lines:
+    sys.exit(1)
+try:
+    record = json.loads(lines[-1])
+    body = json.loads(record["body"])
+except (ValueError, KeyError, TypeError):
+    sys.exit(1)
+for fix in body.get("fixes", []):
+    if abs(fix["latitude"] - lat) < 0.001 and abs(fix["longitude"] - lon) < 0.001:
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+# True when some catcher batch carries a fix within 0.001 degrees of
+# the injected coordinates. The emulator stores geo fixes as
+# microdegrees, so the posted latitude is 42.35999833..., not the
+# 42.36000 the UI formats — a string match on the UI text would
+# never hit the catcher log.
+catcher_has_fix() {
+  EXPECT_LAT_NUM="$GEO_LAT" EXPECT_LON_NUM="$GEO_LON" CATCHER_LOG="$CATCHER_LOG" python3 - <<'PY'
+import json, os, sys
+
+lat, lon = float(os.environ["EXPECT_LAT_NUM"]), float(os.environ["EXPECT_LON_NUM"])
+try:
+    with open(os.environ["CATCHER_LOG"], encoding="utf-8") as f:
+        lines = f.readlines()
+except OSError:
+    sys.exit(1)
+for line in lines:
+    try:
+        record = json.loads(line)
+        body = json.loads(record["body"])
+    except (ValueError, KeyError, TypeError):
+        continue
+    for fix in body.get("fixes", []):
+        if abs(fix["latitude"] - lat) < 0.001 and abs(fix["longitude"] - lon) < 0.001:
+            sys.exit(0)
+sys.exit(1)
+PY
+}
+
 echo "== Installing $APK"
 adb install -r "$APK"
 
@@ -134,6 +188,12 @@ adb logcat -c
 echo "== Launching $PACKAGE"
 adb shell am start -n "$PACKAGE/.MainActivity"
 sleep 10
+
+# Snapshot the catcher count BEFORE any fix can be recorded: with
+# batchSize 1 the first fix uploads the moment it lands, so a count
+# taken after the UI shows the fix would already include the batch
+# and the wait below would never see a new one.
+before_count="$(catcher_count)"
 
 # Inject the simulated location BEFORE starting tracking, exactly as
 # scripts/smoke-android.sh does: the emulator's GPS provider only
@@ -171,7 +231,6 @@ done
   fail "no location fix in UI after ~60s (location delivery, not sync)"
 
 echo "== Waiting for the first batch at the catcher (JS alive)"
-before_count="$(catcher_count)"
 catcher_seen=0
 for attempt in $(seq 1 12); do
   if [ "$(catcher_count)" -gt "$before_count" ]; then
@@ -187,10 +246,8 @@ echo "  catcher received batch 1:"
 tail -1 "$CATCHER_LOG"
 
 echo "== Verifying the first batch carries the injected fix"
-grep -q "$EXPECT_LAT" "$CATCHER_LOG" ||
-  fail "catcher batch does not contain latitude $EXPECT_LAT"
-grep -q -- "$EXPECT_LON" "$CATCHER_LOG" ||
-  fail "catcher batch does not contain longitude $EXPECT_LON"
+catcher_has_fix ||
+  fail "catcher batch does not contain a fix near $GEO_LAT, $GEO_LON"
 
 echo "== Killing the app process (system-kill simulation, not force-stop)"
 old_pid="$(adb shell pidof "$PACKAGE" | tr -d '\r')"
@@ -214,12 +271,15 @@ done
 echo "  service restarted, new pid: $new_pid (old: $old_pid)"
 echo "  the app was never relaunched: no Activity, no JS runtime — only the service"
 
+# Snapshot before injecting: the restarted service can record and
+# upload a fix the moment the geo fix lands, same race as phase 1.
+before_count="$(catcher_count)"
+
 echo "== Injecting another fix into the restarted service"
 adb emu geo fix "$GEO_LON" "$GEO_LAT" ||
   fail "could not set simulated location after restart"
 
 echo "== Waiting for the second batch at the catcher (JS down)"
-before_count="$(catcher_count)"
 catcher_seen=0
 for attempt in $(seq 1 18); do
   if [ "$(catcher_count)" -gt "$before_count" ]; then
@@ -233,6 +293,10 @@ done
   fail "no batch reached the catcher within ~90s after the kill (JS-down path)"
 echo "  catcher received batch 2:"
 tail -1 "$CATCHER_LOG"
+
+echo "== Verifying the second batch carries the injected fix"
+catcher_last_has_fix ||
+  fail "catcher batch 2 does not contain a fix near $GEO_LAT, $GEO_LON"
 
 echo "== Verifying no fatal exception in logcat"
 adb logcat -d >logcat.txt
