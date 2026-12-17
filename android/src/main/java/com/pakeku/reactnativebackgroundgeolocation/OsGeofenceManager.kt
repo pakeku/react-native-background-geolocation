@@ -74,11 +74,19 @@ object OsGeofenceManager {
   /** True when Play Services is present and usable for geofencing. Never throws. */
   fun isAvailable(context: Context): Boolean {
     return try {
-      GoogleApiAvailability.getInstance()
-        .isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+      val result = GoogleApiAvailability.getInstance()
+        .isGooglePlayServicesAvailable(context)
+      if (result != ConnectionResult.SUCCESS) {
+        Log.i(TAG, "OS geofences unavailable: Play Services check returned $result")
+      }
+      result == ConnectionResult.SUCCESS
     } catch (e: Throwable) {
-      // No Play Services on this build (de-Googled): the OS path is
+      // No Play Services client classes in this app — either a
+      // de-Googled build, or the app never added the
+      // play-services-location dependency (the library declares it
+      // compileOnly, so the app must opt in). The OS path is
       // inactive, and nothing here may load a gms class.
+      Log.i(TAG, "OS geofences unavailable: Play Services client classes absent (${e.javaClass.simpleName})")
       false
     }
   }

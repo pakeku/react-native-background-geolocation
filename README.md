@@ -265,7 +265,11 @@ like this:
   (`GoogleApiAvailability` SUCCESS). The dependency is
   `compileOnly`: it never ships in the AAR, and every call site is
   gated on availability, so de-Googled builds stay clean and
-  `isOsGeofencingAvailable()` reports `false` there. Without Play
+  `isOsGeofencingAvailable()` reports `false` there. An app opts in
+  by adding the dependency itself (the example app does):
+  `implementation("com.google.android.gms:play-services-location:21.3.0")`
+  in its `build.gradle`. Without that line the client classes are
+  absent at runtime and the OS path stays inactive. Without Play
   Services, regions still work — only while tracking runs, through
   the evaluator. Headless JS is out of scope: there is no
   background JS task on wake.

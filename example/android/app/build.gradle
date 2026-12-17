@@ -111,6 +111,12 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
 
+    // Opt in to the library's OS-geofence path (issue #25): the
+    // library declares play-services-location as compileOnly, so the
+    // app must add it for GeofencingClient to exist at runtime.
+    // Apps that skip this line keep the in-app evaluator fallback.
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")
     } else {
