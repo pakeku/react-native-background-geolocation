@@ -5,12 +5,20 @@ import {
   Platform,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import BackgroundGeolocation, {
   TrackRecorder,
   type LocationFix,
 } from '@nobody-os/react-native-background-geolocation';
+import {
+  addSyncErrorListener,
+  addSyncUploadListener,
+  configureSync,
+  getSyncState,
+  syncNow,
+} from '@nobody-os/react-native-background-geolocation/sync';
 
 async function ensureAndroidPermission(): Promise<boolean> {
   if (Platform.OS !== 'android') {
@@ -36,6 +44,13 @@ export default function App() {
   const [distanceKm, setDistanceKm] = useState(0);
   const [fixCount, setFixCount] = useState(0);
   const [status, setStatus] = useState('Idle');
+  // Sync demo: the default URL is the Android emulator's alias for
+  // the host loopback, so the CI end-to-end test can point it at a
+  // catcher on the runner. Point it at your own server to try it
+  // for real. batchSize 1 uploads every fix as it lands.
+  const [syncUrl, setSyncUrl] = useState('http://10.0.2.2:8765/fixes');
+  const [syncEnabled, setSyncEnabled] = useState(false);
+  const [syncStatus, setSyncStatus] = useState('Sync off');
 
   useEffect(() => {
     const subscription = BackgroundGeolocation.addLocationListener((fix) => {
@@ -53,6 +68,57 @@ export default function App() {
     });
     return () => subscription.remove();
   }, []);
+
+  const refreshSyncState = async () => {
+    try {
+      const state = await getSyncState();
+      setSyncStatus(
+        state.configured
+          ? `Sync: queued ${state.queueDepth}` +
+              (state.lastUploadedCount != null
+                ? `, last upload ${state.lastUploadedCount}`
+                : '') +
+              (state.lastError != null ? `, error: ${state.lastError}` : '')
+          : 'Sync off'
+      );
+    } catch (error) {
+      setSyncStatus(`Sync error: ${String(error)}`);
+    }
+  };
+
+  useEffect(() => {
+    const uploadSub = addSyncUploadListener((event) => {
+      setSyncStatus(
+        `Sync: uploaded ${event.uploadedCount}, queued ${event.remainingCount}`
+      );
+    });
+    const errorSub = addSyncErrorListener((event) => {
+      setSyncStatus(`Sync error: ${event.message}`);
+    });
+    return () => {
+      uploadSub.remove();
+      errorSub.remove();
+    };
+  }, []);
+
+  const onEnableSync = async () => {
+    try {
+      await configureSync({ url: syncUrl, batchSize: 1 });
+      setSyncEnabled(true);
+      await refreshSyncState();
+    } catch (error) {
+      setSyncStatus(`Sync error: ${String(error)}`);
+    }
+  };
+
+  const onSyncNow = async () => {
+    try {
+      await syncNow();
+      await refreshSyncState();
+    } catch (error) {
+      setSyncStatus(`Sync error: ${String(error)}`);
+    }
+  };
 
   const onStart = async () => {
     const granted = await ensureAndroidPermission();
@@ -119,6 +185,21 @@ export default function App() {
       ) : (
         <Text style={styles.fix}>No fix yet</Text>
       )}
+      <View style={styles.spacer} />
+      <Text style={styles.section}>Background sync (demo)</Text>
+      <TextInput
+        style={styles.input}
+        value={syncUrl}
+        onChangeText={setSyncUrl}
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+      {syncEnabled ? (
+        <Button title="Sync now" onPress={onSyncNow} />
+      ) : (
+        <Button title="Enable sync" onPress={onEnableSync} />
+      )}
+      <Text style={styles.metric}>{syncStatus}</Text>
     </View>
   );
 }
@@ -147,6 +228,20 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginTop: 16,
     textAlign: 'center',
+  },
+  section: {
+    fontSize: 16,
+    fontWeight: '600',
+    marginTop: 16,
+  },
+  input: {
+    width: '100%',
+    borderWidth: 1,
+    borderColor: '#999',
+    borderRadius: 6,
+    padding: 8,
+    marginTop: 8,
+    marginBottom: 8,
   },
   spacer: {
     height: 12,
