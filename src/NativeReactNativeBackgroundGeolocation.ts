@@ -148,6 +148,15 @@ export type Geofence = {
    * region's state still tracks when false; only the event is muted.
    */
   notifyOnExit?: boolean;
+  /**
+   * Android only, ignored on iOS: when an OS-registered geofence
+   * fires while tracking is stopped, start the foreground tracking
+   * service for this region's transitions. Default false. On
+   * Android 12+ the OS may refuse a background service start; the
+   * library then posts a tap-to-start notification instead (see the
+   * README's Geofencing section).
+   */
+  startTrackingOnTransition?: boolean;
 };
 
 export type GeofenceEvent = {
@@ -193,6 +202,25 @@ export interface Spec extends TurboModule {
   removeAllGeofences(): Promise<void>;
   /** The registered regions, with notification defaults applied. */
   getGeofences(): Promise<Array<Geofence>>;
+
+  /**
+   * Transitions the OS delivered while JS was down (Android
+   * OS-registered geofences only): enter/exit events the broadcast
+   * receiver persisted because no JS runtime was listening. Reading
+   * them clears the store — call this on app start as the catch-up,
+   * the way getSyncState() is the catch-up for background sync.
+   * iOS delivers region events live on relaunch, so this returns an
+   * empty list there.
+   */
+  getPendingGeofenceEvents(): Promise<Array<GeofenceEvent>>;
+  /**
+   * Whether OS-registered geofences can wake the app while tracking
+   * is stopped: on Android Play Services must be available
+   * (GoogleApiAvailability SUCCESS); on iOS region monitoring must
+   * be available. False means regions still work, but only while
+   * tracking runs (the in-app evaluator).
+   */
+  isOsGeofencingAvailable(): Promise<boolean>;
 
   /** Fires for every accepted fix while tracking. */
   readonly onLocation: EventEmitter<LocationFix>;

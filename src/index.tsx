@@ -137,8 +137,11 @@ export function getDiagnostics(): Promise<EngineDiagnostics> {
  * replace the region already registered under the same id (which
  * resets its state, so its next determination is silent again).
  * Registration is independent of tracking: on Android regions are
- * evaluated while tracking runs; on iOS they are also monitored by
- * the OS, which can deliver events after a relaunch.
+ * evaluated while tracking runs, and registered with the OS
+ * (GeofencingClient, when Play Services is available) while tracking
+ * is stopped, so entries and exits can wake the app; on iOS they
+ * are also monitored by the OS, which can deliver events after a
+ * relaunch. See the README's Geofencing section.
  */
 export function addGeofence(geofence: Geofence): Promise<void> {
   return NativeBackgroundGeolocation.addGeofence(geofence);
@@ -162,6 +165,28 @@ export function removeAllGeofences(): Promise<void> {
 /** The registered regions, with notification defaults applied. */
 export function getGeofences(): Promise<Geofence[]> {
   return NativeBackgroundGeolocation.getGeofences();
+}
+
+/**
+ * Transitions the OS delivered while JS was down (Android
+ * OS-registered geofences only). Reading them clears the store, so
+ * call this once on app start as the catch-up for events that fired
+ * while the app was dead. iOS returns an empty list: region events
+ * there are delivered live on relaunch.
+ */
+export function getPendingGeofenceEvents(): Promise<GeofenceEvent[]> {
+  return NativeBackgroundGeolocation.getPendingGeofenceEvents();
+}
+
+/**
+ * Whether OS-registered geofences can wake the app while tracking
+ * is stopped. On Android this is false without Play Services; on
+ * iOS it is false when region monitoring is unavailable. False does
+ * not mean geofences are broken: regions still evaluate while
+ * tracking runs.
+ */
+export function isOsGeofencingAvailable(): Promise<boolean> {
+  return NativeBackgroundGeolocation.isOsGeofencingAvailable();
 }
 
 /**
@@ -235,6 +260,8 @@ export default {
   removeGeofence,
   removeAllGeofences,
   getGeofences,
+  getPendingGeofenceEvents,
+  isOsGeofencingAvailable,
   addLocationListener,
   addErrorListener,
   addMotionListener,
