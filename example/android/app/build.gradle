@@ -84,6 +84,8 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
+        // Instrumented tests for the OS-geofence wake path (issue #25).
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
         debug {
@@ -116,6 +118,12 @@ dependencies {
     // app must add it for GeofencingClient to exist at runtime.
     // Apps that skip this line keep the in-app evaluator fallback.
     implementation("com.google.android.gms:play-services-location:21.3.0")
+
+    // Instrumented tests for the OS-geofence wake path (issue #25).
+    androidTestImplementation("androidx.test:core:1.5.0")
+    androidTestImplementation("androidx.test:runner:1.5.2")
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
+    androidTestImplementation("junit:junit:4.13.2")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

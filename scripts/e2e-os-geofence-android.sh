@@ -166,6 +166,14 @@ kill_app() {
   [ -z "$(adb shell pidof "$PACKAGE" | tr -d '\r')" ]
 }
 
+echo "== Running the instrumented wake-path test (receiver -> persist -> drain)"
+# GeofenceWakeTest proves the stored half of the wake path with a
+# real-format GeofencingEvent while JS is down. It runs first, on
+# the already-booted emulator, and cleans up after itself so the
+# E2E's registry is unaffected.
+(cd example/android && ./gradlew :app:connectedDebugAndroidTest --console=plain) ||
+  fail "instrumented wake-path test failed"
+
 echo "== Installing $APK"
 adb install -r "$APK"
 
