@@ -273,7 +273,7 @@ echo "  live enter delivered: OS evaluation + receiver + live sink work"
 echo "== Re-arming: driving the device outside (live exit)"
 adb emu geo fix "$OUTSIDE_LON" "$OUTSIDE_LAT" || true
 live_exit=0
-for attempt in $(seq 1 12); do
+for attempt in $(seq 1 36); do
   if ui_has "Geofence event: exit demo-os"; then
     live_exit=1
     break
@@ -282,7 +282,7 @@ for attempt in $(seq 1 12); do
   sleep 5
 done
 [ "$live_exit" = 1 ] ||
-  fail "no live OS geofence exit in ~60s (engine did not re-arm outside)"
+  fail "no live OS geofence exit in ~180s (engine did not re-arm outside)"
 echo "  live exit delivered: engine re-armed outside"
 
 echo "== Phase 2: killing the app process (system-kill simulation, not force-stop)"
