@@ -347,6 +347,13 @@ object OsGeofenceManager {
     }
   }
 
+  // The geofence PendingIntent MUST be mutable: the system fills
+  // in the transition (GeofencingEvent) extras when it fires the
+  // intent. An immutable one registers fine on older Play Services
+  // but the transition can never be delivered — and newer Play
+  // Services reject the registration outright with ApiException 10
+  // ("PendingIntent must be mutable"). The wake notification's
+  // activity intent stays immutable; only this one is mutable.
   private fun geofencePendingIntent(context: Context): PendingIntent {
     val intent = Intent(context.applicationContext, GeofenceBroadcastReceiver::class.java).apply {
       action = ACTION_GEOFENCE_TRANSITION
@@ -355,7 +362,7 @@ object OsGeofenceManager {
       context.applicationContext,
       0,
       intent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
     )
   }
 
