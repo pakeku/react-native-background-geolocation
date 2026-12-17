@@ -11,26 +11,27 @@ name: Smoke Android
 # script-local variables survive there). Runs on pushes that touch
 # Android or JS sources, and on demand as a diagnostic.
 on:
-  # PARKED as manual-only (Dec 6, 2026): two manual runs on macOS runners
-  # failed before the emulator ever registered with adb, so push-triggered
-  # runs only cried wolf. Diagnosis (Dec 8, 2026, from the failed runs'
-  # logs): the macOS route is a dead end — the x86_64 image FATALs on the
-  # aarch64 host ("Avd's CPU Architecture 'x86_64' is not supported"), and
-  # the arm64-v8a image dies instantly with "HVF error: HV_UNSUPPORTED"
-  # because GitHub's macOS runners cannot give QEMU a working
-  # Hypervisor.framework. The "Unable to connect to adb daemon" line was
-  # a symptom, not the cause. This job now runs on ubuntu + KVM instead.
-  # A manual run on ubuntu + KVM went green on Dec 8, 2026 (~6.5 min),
-  # but it only proved launch, not tracking. Re-enable the push trigger
-  # below once a manual run is green WITH the tracking assertion.
+  # Was parked as manual-only (Dec 6, 2026): two manual runs on macOS
+  # runners failed before the emulator ever registered with adb, so
+  # push-triggered runs only cried wolf. Diagnosis (Dec 8, 2026, from
+  # the failed runs' logs): the macOS route is a dead end — the x86_64
+  # image FATALs on the aarch64 host ("Avd's CPU Architecture 'x86_64'
+  # is not supported"), and the arm64-v8a image dies instantly with
+  # "HVF error: HV_UNSUPPORTED" because GitHub's macOS runners cannot
+  # give QEMU a working Hypervisor.framework. The "Unable to connect to
+  # adb daemon" line was a symptom, not the cause. This job now runs on
+  # ubuntu + KVM instead. Push trigger re-enabled Dec 16, 2026 after a
+  # manual run went green WITH the tracking assertion (run 49959802624,
+  # 6m55s) — per-push is justified by real timings: ~7 min, and the
+  # path filter keeps it to Android/JS changes only.
   workflow_dispatch:
-  # push:
-  #   branches: [main]
-  #   paths:
-  #     - 'android/**'
-  #     - 'src/**'
-  #     - 'example/**'
-  #     - '.github/workflows/smoke-android.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'src/**'
+      - 'example/**'
+      - '.github/workflows/smoke-android.yml'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
