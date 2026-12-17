@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The sync demo posts to a throwaway HTTP catcher on the host:
+     10.0.2.2 is the emulator's alias for the host loopback, and
+     localhost covers a device on the same machine. Cleartext is
+     permitted only to these local demo hosts; a real sync endpoint
+     should be HTTPS, and the library itself declares no such
+     exception. -->
+<network-security-config>
+  <domain-config cleartextTrafficPermitted="true">
+    <domain includeSubdomains="true">10.0.2.2</domain>
+    <domain includeSubdomains="true">localhost</domain>
+  </domain-config>
+</network-security-config>

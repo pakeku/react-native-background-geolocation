@@ -346,7 +346,10 @@ down, uploads still happen and no event is delivered.
 `getSyncState()` is how JS catches up when it returns. The library
 declares the `INTERNET` permission (a normal permission — no runtime
 prompt, no user-visible change); it is only used by the `/sync`
-uploader, and only after `configureSync()`.
+uploader, and only after `configureSync()`. The demo endpoint is
+plain HTTP to a local catcher; the example app permits cleartext
+only to `10.0.2.2` and `localhost` via a network security config —
+use HTTPS for a real endpoint.
 
 ## Roadmap
 
