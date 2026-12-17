@@ -10,6 +10,10 @@ import {
 } from 'react-native';
 import BackgroundGeolocation, {
   TrackRecorder,
+  addGeofenceListener,
+  getPendingGeofenceEvents,
+  isOsGeofencingAvailable,
+  type GeofenceEvent,
   type LocationFix,
 } from '@nobody-os/react-native-background-geolocation';
 import {
@@ -51,6 +55,14 @@ export default function App() {
   const [syncUrl, setSyncUrl] = useState('http://10.0.2.2:8765/fixes');
   const [syncEnabled, setSyncEnabled] = useState(false);
   const [syncStatus, setSyncStatus] = useState('Sync off');
+  // OS geofence demo (issue #25): a region ~1.4 km north of the
+  // smoke-test location, so the E2E can register it while outside,
+  // kill the app, then move inside and watch the wake fire with
+  // tracking off. startTrackingOnTransition stays false here: the
+  // E2E proves the event delivery, not the service start.
+  const [osAvailable, setOsAvailable] = useState('OS geofences: ?');
+  const [osStatus, setOsStatus] = useState('OS geofence: none');
+  const [osEvent, setOsEvent] = useState('Geofence event: none');
 
   useEffect(() => {
     const subscription = BackgroundGeolocation.addLocationListener((fix) => {
@@ -100,6 +112,60 @@ export default function App() {
       errorSub.remove();
     };
   }, []);
+
+  useEffect(() => {
+    const geofenceSub = addGeofenceListener((event: GeofenceEvent) => {
+      setOsEvent(`Geofence event: ${event.action} ${event.geofenceId}`);
+    });
+    isOsGeofencingAvailable()
+      .then((available) =>
+        setOsAvailable(
+          available ? 'OS geofences: available' : 'OS geofences: unavailable'
+        )
+      )
+      .catch(() => setOsAvailable('OS geofences: error'));
+    return () => {
+      geofenceSub.remove();
+    };
+  }, []);
+
+  const onAddOsGeofence = async () => {
+    try {
+      await BackgroundGeolocation.addGeofence({
+        id: 'demo-os',
+        latitude: 42.373,
+        longitude: -71.05,
+        radius: 200,
+        startTrackingOnTransition: false,
+      });
+      setOsStatus('OS geofence: demo-os registered');
+    } catch (error) {
+      setOsStatus(`OS geofence error: ${String(error)}`);
+    }
+  };
+
+  const onRemoveOsGeofence = async () => {
+    try {
+      await BackgroundGeolocation.removeGeofence('demo-os');
+      setOsStatus('OS geofence: none');
+    } catch (error) {
+      setOsStatus(`OS geofence error: ${String(error)}`);
+    }
+  };
+
+  const onCheckPendingEvents = async () => {
+    try {
+      const events = await getPendingGeofenceEvents();
+      const [first] = events;
+      setOsStatus(
+        first != null
+          ? `Pending: ${first.action} ${first.geofenceId}`
+          : 'Pending: none'
+      );
+    } catch (error) {
+      setOsStatus(`OS geofence error: ${String(error)}`);
+    }
+  };
 
   const onEnableSync = async () => {
     try {
@@ -200,6 +266,16 @@ export default function App() {
         <Button title="Enable sync" onPress={onEnableSync} />
       )}
       <Text style={styles.metric}>{syncStatus}</Text>
+      <View style={styles.spacer} />
+      <Text style={styles.section}>OS geofences (demo)</Text>
+      <Text style={styles.metric}>{osAvailable}</Text>
+      <Button title="Add OS geofence" onPress={onAddOsGeofence} />
+      <View style={styles.spacer} />
+      <Button title="Remove OS geofence" onPress={onRemoveOsGeofence} />
+      <View style={styles.spacer} />
+      <Button title="Check pending events" onPress={onCheckPendingEvents} />
+      <Text style={styles.metric}>{osStatus}</Text>
+      <Text style={styles.metric}>{osEvent}</Text>
     </View>
   );
 }
