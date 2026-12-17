@@ -316,7 +316,13 @@ object OsGeofenceManager {
     } else {
       "Left ${transition.geofenceId}"
     }
-    val notification = Notification.Builder(context, channelId)
+    // The channel-id constructor needs API 26; the min SDK is 24.
+    val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Notification.Builder(context, channelId)
+    } else {
+      @Suppress("DEPRECATION")
+      Notification.Builder(context)
+    }
       .setContentTitle(title)
       .setContentText("Tap to start tracking")
       .setSmallIcon(context.applicationInfo.icon)
