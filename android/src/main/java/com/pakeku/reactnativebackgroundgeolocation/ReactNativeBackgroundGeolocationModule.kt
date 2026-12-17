@@ -17,6 +17,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.WritableMap
+import org.json.JSONObject
 
 /**
  * Android engine for the background geolocation module.
@@ -58,6 +59,27 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
    * evaluator consumes them in its fix pipeline.
    */
   private val geofenceRegistry = LinkedHashMap<String, GeofenceDefinition>()
+
+  init {
+    // Restore regions registered in a previous process, so the OS
+    // set and getGeofences() survive a relaunch (mirrors the iOS
+    // NSUserDefaults restore). The restored set is also published to
+    // the service companion, so a restarted service evaluates the
+    // same regions.
+    val persisted = OsGeofenceManager.loadRegistry(reactApplicationContext)
+    synchronized(geofenceRegistry) {
+      for (definition in persisted) {
+        geofenceRegistry[definition.id] = definition
+      }
+    }
+    syncGeofencesToService()
+    // Live OS-geofence delivery while JS is up: the broadcast
+    // receiver emits through this sink; when it is null (module not
+    // created yet) the receiver persists the event instead.
+    OsGeofenceManager.liveGeofenceSink = { geofenceId, action, location ->
+      emitGeofence(geofenceId, action, location)
+    }
+  }
 
   override fun start(config: ReadableMap, promise: Promise) {
     startCount += 1
@@ -127,6 +149,9 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
         reactApplicationContext.startService(intent)
       }
       tracking = true
+      // The evaluator owns the regions now: drop the OS set so a
+      // crossing can never fire twice.
+      syncOsGeofences()
       promise.resolve(null)
     } catch (e: SecurityException) {
       LocationForegroundService.fixListener = null
@@ -155,6 +180,9 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     }
     tracking = false
     pendingPromise = null
+    // The evaluator is idle now: register the regions with the OS
+    // so entries and exits can wake the app while tracking is off.
+    syncOsGeofences()
     promise.resolve(null)
   }
 
@@ -226,7 +254,7 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
   override fun addGeofence(geofence: ReadableMap, promise: Promise) {
     parseGeofence(geofence)?.let { definition ->
       synchronized(geofenceRegistry) { geofenceRegistry[definition.id] = definition }
-      syncGeofencesToService()
+      persistAndSyncGeofences()
     }
     promise.resolve(null)
   }
@@ -238,19 +266,19 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
         parseGeofence(entry)?.let { geofenceRegistry[it.id] = it }
       }
     }
-    syncGeofencesToService()
+    persistAndSyncGeofences()
     promise.resolve(null)
   }
 
   override fun removeGeofence(id: String, promise: Promise) {
     synchronized(geofenceRegistry) { geofenceRegistry.remove(id) }
-    syncGeofencesToService()
+    persistAndSyncGeofences()
     promise.resolve(null)
   }
 
   override fun removeAllGeofences(promise: Promise) {
     synchronized(geofenceRegistry) { geofenceRegistry.clear() }
-    syncGeofencesToService()
+    persistAndSyncGeofences()
     promise.resolve(null)
   }
 
@@ -265,10 +293,53 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
         map.putDouble("radius", definition.radiusMeters)
         map.putBoolean("notifyOnEntry", definition.notifyOnEntry)
         map.putBoolean("notifyOnExit", definition.notifyOnExit)
+        map.putBoolean("startTrackingOnTransition", definition.startTrackingOnTransition)
         array.pushMap(map)
       }
     }
     promise.resolve(array)
+  }
+
+  /**
+   * Transitions the OS delivered while JS was down (Android
+   * OS-registered geofences only). Reading them clears the store.
+   * A stored event that fails to parse is dropped, never fatal.
+   */
+  override fun getPendingGeofenceEvents(promise: Promise) {
+    val array = Arguments.createArray()
+    for (eventJson in OsGeofenceManager.drainPendingEvents(reactApplicationContext)) {
+      try {
+        val obj = JSONObject(eventJson)
+        val locationObj = obj.optJSONObject("location")
+        val location = Arguments.createMap()
+        location.putDouble("latitude", locationObj?.optDouble("latitude", 0.0) ?: 0.0)
+        location.putDouble("longitude", locationObj?.optDouble("longitude", 0.0) ?: 0.0)
+        location.putDouble("accuracy", locationObj?.optDouble("accuracy", 0.0) ?: 0.0)
+        location.putDouble("altitude", locationObj?.optDouble("altitude", -1.0) ?: -1.0)
+        location.putDouble("speed", locationObj?.optDouble("speed", -1.0) ?: -1.0)
+        location.putDouble("heading", locationObj?.optDouble("heading", -1.0) ?: -1.0)
+        location.putDouble("timestamp", locationObj?.optDouble("timestamp", 0.0) ?: 0.0)
+        location.putBoolean("isMock", locationObj?.optBoolean("isMock", false) ?: false)
+        val map = Arguments.createMap()
+        map.putString("geofenceId", obj.optString("geofenceId"))
+        map.putString("action", obj.optString("action"))
+        map.putMap("location", location)
+        map.putDouble("timestamp", obj.optDouble("timestamp", 0.0))
+        array.pushMap(map)
+      } catch (e: Exception) {
+        // A corrupt stored event is dropped, never fatal.
+      }
+    }
+    promise.resolve(array)
+  }
+
+  /**
+   * Whether OS-registered geofences can wake the app while tracking
+   * is stopped: false without Play Services. Regions still work in
+   * that case, but only while tracking runs.
+   */
+  override fun isOsGeofencingAvailable(promise: Promise) {
+    promise.resolve(OsGeofenceManager.isAvailable(reactApplicationContext))
   }
 
   /** JS map -> definition, or null when a required field is absent. */
@@ -290,6 +361,12 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
       radiusMeters = map.getDouble("radius"),
       notifyOnEntry = if (map.hasKey("notifyOnEntry")) map.getBoolean("notifyOnEntry") else true,
       notifyOnExit = if (map.hasKey("notifyOnExit")) map.getBoolean("notifyOnExit") else true,
+      startTrackingOnTransition =
+        if (map.hasKey("startTrackingOnTransition")) {
+          map.getBoolean("startTrackingOnTransition")
+        } else {
+          false
+        },
     )
   }
 
@@ -297,6 +374,36 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
   private fun syncGeofencesToService() {
     LocationForegroundService.geofences =
       synchronized(geofenceRegistry) { geofenceRegistry.values.toList() }
+  }
+
+  /**
+   * Persists the registry for the OS path, publishes it to the
+   * service, and reconciles the OS registration with the tracking
+   * state. Called on every registry change.
+   */
+  private fun persistAndSyncGeofences() {
+    val definitions = synchronized(geofenceRegistry) { geofenceRegistry.values.toList() }
+    OsGeofenceManager.persistRegistry(reactApplicationContext, definitions)
+    syncGeofencesToService()
+    syncOsGeofences()
+  }
+
+  /**
+   * Keeps the OS registration in step with the registry while
+   * tracking is stopped. While tracking runs the evaluator owns the
+   * regions and the OS set is empty, so a crossing can never fire
+   * twice. Uses the module's own tracking flag: the service's
+   * companion flag flips asynchronously in onDestroy, so it cannot
+   * be trusted here at stop() time.
+   */
+  private fun syncOsGeofences() {
+    val context = reactApplicationContext
+    if (tracking) {
+      OsGeofenceManager.removeAllOsGeofences(context)
+      return
+    }
+    val definitions = synchronized(geofenceRegistry) { geofenceRegistry.values.toList() }
+    OsGeofenceManager.registerOsGeofences(context, definitions)
   }
 
   override fun onLocationChanged(location: Location) {
@@ -350,6 +457,11 @@ class ReactNativeBackgroundGeolocationModule(reactContext: ReactApplicationConte
     LocationForegroundService.motionListener = null
     LocationForegroundService.providerListener = null
     LocationForegroundService.geofenceListener = null
+    // The live OS-geofence sink goes with the module, but the OS
+    // registration stays: the receiver persists transitions into the
+    // pending store until JS comes back. Removing the registration
+    // here would defeat the wake path.
+    OsGeofenceManager.liveGeofenceSink = null
     locationManager?.removeUpdates(this)
     tracking = false
     super.invalidate()

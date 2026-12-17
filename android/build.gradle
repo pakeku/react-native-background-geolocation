@@ -28,11 +28,21 @@ android {
 
   defaultConfig {
     minSdkVersion getExtOrDefault("minSdkVersion")
+    // R8 rules shipped to consumers: Play Services is compileOnly
+    // (issue #25), so apps without it must not fail the build on the
+    // missing classes.
+    consumerProguardFiles "consumer-rules.pro"
   }
 }
 
 dependencies {
   implementation "com.facebook.react:react-android"
+
+  // Play Services is an OPTIONAL dependency (issue #25): the OS
+  // geofence path uses it only when present. compileOnly keeps it
+  // out of the AAR, so de-Googled builds stay clean; every call site
+  // is gated on OsGeofenceManager.isAvailable().
+  compileOnly "com.google.android.gms:play-services-location:21.3.0"
 
   // Sync queue/uploader unit tests run on a plain JVM (java.io +
   // HttpURLConnection only, no Android framework classes).

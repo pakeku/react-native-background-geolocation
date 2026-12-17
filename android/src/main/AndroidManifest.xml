@@ -7,6 +7,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!--
+      Normal permission, no runtime prompt: lets the boot receiver
+      re-register persisted OS geofences after a reboot (issue #25).
+      The OS clears GeofencingClient registrations on reboot.
+    -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!--
       INTERNET is a normal (non-dangerous) permission: no runtime
       prompt, no user-visible change. It is only used by the optional
       /sync uploader, and only after configureSync() is called; an
@@ -19,6 +25,23 @@
             android:name=".LocationForegroundService"
             android:exported="false"
             android:foregroundServiceType="location" />
+        <!--
+          OS geofence wake path (issue #25): the GeofencingClient
+          delivers transitions here via an explicit PendingIntent
+          while tracking is stopped. Not exported: only the OS, via
+          our own PendingIntent, can deliver to it.
+        -->
+        <receiver
+            android:name=".GeofenceBroadcastReceiver"
+            android:exported="false" />
+        <!-- Re-registers persisted OS geofences after a reboot. -->
+        <receiver
+            android:name=".GeofenceBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

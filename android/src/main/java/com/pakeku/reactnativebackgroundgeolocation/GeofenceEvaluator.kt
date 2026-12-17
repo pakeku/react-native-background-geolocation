@@ -10,6 +10,12 @@ data class GeofenceDefinition(
   val radiusMeters: Double,
   val notifyOnEntry: Boolean = true,
   val notifyOnExit: Boolean = true,
+  /**
+   * Android only (issue #25), ignored by the in-app evaluator: when
+   * an OS-registered geofence fires while tracking is stopped, start
+   * the foreground tracking service for this region's transitions.
+   */
+  val startTrackingOnTransition: Boolean = false,
 )
 
 /**
