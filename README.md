@@ -44,6 +44,33 @@ Your app owns the permission prompts; the library owns the tracking.
   `NSLocationAlwaysAndWhenInUseUsageDescription` to your Info.plist and
   enable the `location` background mode. The example app shows both.
 
+### Expo (config plugin)
+
+If your app is managed Expo, add the plugin to `app.json` instead of
+editing the native files by hand. No separate install, the plugin
+ships in the package:
+
+```json
+{
+  "expo": {
+    "plugins": ["@nobody-os/react-native-background-geolocation"]
+  }
+}
+```
+
+On `expo prebuild` it writes the six Android permissions and the
+foreground-service entry, both iOS usage descriptions, and the
+`location` background mode.
+
+| Prop | Default | What it does |
+| --- | --- | --- |
+| `locationAlways` | `true` | Android only. `false` removes `ACCESS_BACKGROUND_LOCATION`. iOS always requests Always authorization, so this changes nothing there. |
+| `locationWhenInUseUsageDescription` | `"This app uses your location to track runs and walks in the background."` | `NSLocationWhenInUseUsageDescription` |
+| `locationAlwaysUsageDescription` | `"This app uses your location in the background to track runs and walks with the screen off."` | `NSLocationAlwaysAndWhenInUseUsageDescription` |
+
+The `location` background mode is always set, there is no prop for
+it.
+
 ### iOS: "While Using" vs "Always", honestly
 
 iOS gives your user two meaningful choices, and they are not equal for
@@ -80,7 +107,8 @@ Background tracking runs in a foreground service, which Android
 requires to show a persistent notification. That is a feature, not
 fine print: the user can always see that tracking is on. Set
 `notificationTitle` and `notificationText` in the start config so the
-notification speaks in your app's voice. On Android 13+ the
+notification speaks in your app's voice. They are runtime-only
+options, the plugin does not write them anywhere. On Android 13+ the
 notification's visibility needs the `POST_NOTIFICATIONS` runtime
 permission (declared in the library manifest); the service still runs
 without it, but the user will not see the notification in the drawer.
