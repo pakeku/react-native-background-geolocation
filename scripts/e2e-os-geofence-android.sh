@@ -218,6 +218,25 @@ done
 [ "$os_registered" = 1 ] ||
   fail "no OS geofence registration in logcat (GeofencingClient call failed?)"
 
+# Prime the fused provider: the geofence engine evaluates
+# transitions against fused locations, and on the CI emulator the
+# fused provider starts out with no location at all. One explicit
+# fused request proves the provider is alive and gives the engine
+# its first (outside) fix before the app is killed.
+echo "== Priming the fused location provider"
+tap_button "Prime fused location"
+fused_seen=0
+for attempt in $(seq 1 12); do
+  if ui_has "Fused: 42."; then
+    fused_seen=1
+    break
+  fi
+  sleep 5
+done
+[ "$fused_seen" = 1 ] ||
+  fail "no fused location fix (Play Services fused provider is dead on this emulator)"
+echo "  fused provider alive with an outside fix"
+
 echo "== Killing the app process (system-kill simulation, not force-stop)"
 old_pid="$(adb shell pidof "$PACKAGE" | tr -d '\r')"
 [ -n "$old_pid" ] || fail "no pid for $PACKAGE before kill"

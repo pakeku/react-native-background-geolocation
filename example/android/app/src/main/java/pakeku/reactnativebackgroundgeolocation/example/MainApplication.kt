@@ -16,6 +16,8 @@ class MainApplication : Application(), ReactApplication {
         PackageList(this).packages.apply {
           // Packages that cannot be autolinked yet can be added manually here, for example:
           // add(MyReactNativePackage())
+          // Demo-only fused-location probe for the OS-geofence E2E.
+          add(FusedProbePackage())
         },
     )
   }

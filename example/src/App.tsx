@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Button,
+  NativeModules,
   PermissionsAndroid,
   Platform,
   StyleSheet,
@@ -63,6 +64,13 @@ export default function App() {
   const [osAvailable, setOsAvailable] = useState('OS geofences: ?');
   const [osStatus, setOsStatus] = useState('OS geofence: none');
   const [osEvent, setOsEvent] = useState('Geofence event: none');
+  // Demo-only fused-location probe (issue #25): the geofence
+  // engine evaluates transitions against fused locations, and on
+  // the CI emulator the fused provider starts out with no location
+  // at all. Priming one fused fix proves the provider is alive
+  // before the E2E kills the app. Provided by the example app's
+  // own FusedProbe native module, not by the library.
+  const [fusedStatus, setFusedStatus] = useState('Fused: ?');
 
   useEffect(() => {
     const subscription = BackgroundGeolocation.addLocationListener((fix) => {
@@ -164,6 +172,25 @@ export default function App() {
       );
     } catch (error) {
       setOsStatus(`OS geofence error: ${String(error)}`);
+    }
+  };
+
+  const onPrimeFused = async () => {
+    try {
+      const fix = await (
+        NativeModules.FusedProbe as {
+          getFusedLocation: () => Promise<{
+            latitude: number;
+            longitude: number;
+            accuracy: number;
+          } | null>;
+        }
+      ).getFusedLocation();
+      setFusedStatus(
+        fix != null ? `Fused: ${fix.latitude}, ${fix.longitude}` : 'Fused: none'
+      );
+    } catch (error) {
+      setFusedStatus(`Fused error: ${String(error)}`);
     }
   };
 
@@ -270,6 +297,9 @@ export default function App() {
       <Text style={styles.section}>OS geofences (demo)</Text>
       <Text style={styles.metric}>{osAvailable}</Text>
       <Button title="Add OS geofence" onPress={onAddOsGeofence} />
+      <View style={styles.spacer} />
+      <Button title="Prime fused location" onPress={onPrimeFused} />
+      <Text style={styles.metric}>{fusedStatus}</Text>
       <View style={styles.spacer} />
       <Button title="Remove OS geofence" onPress={onRemoveOsGeofence} />
       <View style={styles.spacer} />
