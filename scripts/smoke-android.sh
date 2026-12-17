@@ -54,7 +54,10 @@ dump_ui() {
   return 1
 }
 
-# Print the center coordinates of the node whose text is exactly $1.
+# Print the center coordinates of the node whose text is $1.
+# Case-insensitive: React Native's Button renders its title in ALL CAPS
+# on Android (native Button textAllCaps), so the node reads
+# "START TRACKING" even though App.tsx says "Start tracking".
 button_center() {
   local label="$1"
   python3 - "$label" "$DUMP_XML" <<'PY'
@@ -67,7 +70,7 @@ except Exception as e:
     print(f"could not parse UI dump: {e}", file=sys.stderr)
     sys.exit(1)
 for node in root.iter("node"):
-    if node.get("text") == label:
+    if (node.get("text") or "").lower() == label.lower():
         bounds = node.get("bounds", "")
         # bounds look like "[540,1050][900,1150]"
         parts = bounds.replace("[", "").replace("]", ",").split(",")
