@@ -16,7 +16,8 @@
 set -euo pipefail
 
 PACKAGE="${PACKAGE:-pakeku.reactnativebackgroundgeolocation.example}"
-APK="example/android/app/build/outputs/apk/debug/app-debug.apk"
+# Release APK: the bundle is embedded (debug APKs expect Metro).
+APK="example/android/app/build/outputs/apk/release/app-release.apk"
 # Simulated location: Boston. adb emu geo fix takes LONGITUDE first,
 # latitude second — do not swap these.
 GEO_LON="-71.05"

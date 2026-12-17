@@ -62,9 +62,17 @@ jobs:
         run: |
           /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null" || true
 
-      - name: Build the example app (debug APK)
+      # Release, not debug: the RN Gradle plugin skips bundling the JS
+      # bundle for debuggable variants (debug is one by default), so a
+      # debug APK expects Metro and shows the "Unable to load script"
+      # redbox on an emulator with no bundler — exactly what the first
+      # tracking-assertion run hit (Dec 16, 2026). Release embeds the
+      # bundle, needs no Metro, and matches the iOS smoke test, which
+      # also builds Release. Release is signed with the debug keystore
+      # (see example/android/app/build.gradle), so no signing setup.
+      - name: Build the example app (release APK)
         working-directory: example/android
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ./gradlew :app:assembleRelease --stacktrace
 
       # Standard KVM enablement for GitHub's Linux runners, per the
       # android-emulator-runner docs: without the udev rule the runner
