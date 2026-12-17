@@ -17,17 +17,25 @@
 #   1. Register the demo OS geofence in the example app with tracking
 #      never started. The module registers it with the OS
 #      (GeofencingClient) and logs the registration.
-#   2. Kill the app process with `am kill` after moving it to the
-#      background (NOT `am force-stop`: force-stop marks the package
-#      stopped and the system will not deliver broadcasts to it,
-#      which is the user-force-kill case, not the system-kill case).
-#      `am kill` SIGKILLs background processes without the stopped
-#      flag, and needs no root — `adb root` does not exist on the
-#      Play Store image.
-#   3. Inject a geo fix inside the region. The OS delivers the enter
-#      transition to the broadcast receiver in a fresh process — the
-#      receiver logs it and persists the event (JS is down).
-#   4. Relaunch the app and read the pending events: the stored enter
+#   2. Prime the fused provider (one explicit fused fix): the
+#      geofence engine evaluates transitions against fused
+#      locations, and the emulator's fused provider starts out
+#      with no location at all.
+#   3. Phase 1, live: move inside with the app alive and watch the
+#      enter arrive through the live event sink, then move back
+#      outside to re-arm.
+#   4. Phase 2, wake: kill the app process with `am kill` after
+#      moving it to the background (NOT `am force-stop`: force-stop
+#      marks the package stopped and the system will not deliver
+#      broadcasts to it, which is the user-force-kill case, not the
+#      system-kill case). `am kill` SIGKILLs background processes
+#      without the stopped flag, and needs no root — `adb root`
+#      does not exist on the Play Store image. No foreground
+#      service is running: tracking is off. Move inside again: the
+#      OS delivers the enter transition to the broadcast receiver
+#      in a fresh process — the receiver logs it and persists the
+#      event (JS is down).
+#   5. Relaunch the app and read the pending events: the stored enter
 #      event must come back through getPendingGeofenceEvents().
 set -euo pipefail
 
@@ -237,7 +245,47 @@ done
   fail "no fused location fix (Play Services fused provider is dead on this emulator)"
 echo "  fused provider alive with an outside fix"
 
-echo "== Killing the app process (system-kill simulation, not force-stop)"
+# Phase 1 — live transition, app alive: prove the OS actually
+# evaluates the geofence and delivers the enter while JS is up.
+# (On this emulator the fused service has crashed shortly after
+# every app kill so far, so the live phase isolates OS evaluation
+# from dead-process delivery: if the enter fires here, the engine
+# works and any later failure is about the wake delivery, not the
+# geofence itself.)
+echo "== Phase 1: injecting a fix INSIDE the demo fence (app alive)"
+adb emu geo fix "$INSIDE_LON" "$INSIDE_LAT" ||
+  fail "could not set simulated location for the live phase"
+echo "== Waiting for the live enter event in the UI"
+live_enter=0
+for attempt in $(seq 1 36); do
+  if ui_has "Geofence event: enter demo-os"; then
+    live_enter=1
+    break
+  fi
+  adb emu geo fix "$INSIDE_LON" "$INSIDE_LAT" || true
+  sleep 5
+done
+[ "$live_enter" = 1 ] ||
+  fail "no live OS geofence enter in ~180s (OS evaluation did not fire on this emulator)"
+echo "  live enter delivered: OS evaluation + receiver + live sink work"
+
+# Re-arm outside so the kill phase starts from a clean crossing.
+echo "== Re-arming: driving the device outside (live exit)"
+adb emu geo fix "$OUTSIDE_LON" "$OUTSIDE_LAT" || true
+live_exit=0
+for attempt in $(seq 1 12); do
+  if ui_has "Geofence event: exit demo-os"; then
+    live_exit=1
+    break
+  fi
+  adb emu geo fix "$OUTSIDE_LON" "$OUTSIDE_LAT" || true
+  sleep 5
+done
+[ "$live_exit" = 1 ] ||
+  fail "no live OS geofence exit in ~60s (engine did not re-arm outside)"
+echo "  live exit delivered: engine re-armed outside"
+
+echo "== Phase 2: killing the app process (system-kill simulation, not force-stop)"
 old_pid="$(adb shell pidof "$PACKAGE" | tr -d '\r')"
 [ -n "$old_pid" ] || fail "no pid for $PACKAGE before kill"
 echo "  old pid: $old_pid"
