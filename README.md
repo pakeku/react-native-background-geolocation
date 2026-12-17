@@ -263,6 +263,91 @@ const { sentCount, remainingCount } = await queue.flush((batch) =>
 A batch leaves the queue only after the sender accepts it; a failure
 keeps everything unsent, persisted, ready for the next attempt.
 
+### Background sync (optional `/sync` import)
+
+`OfflineFixQueue` above needs JS alive: your app wires storage and
+calls `flush()`. When the JS runtime is terminated — the app swiped
+away, the OS reclaiming the process — fixes stop reaching your
+server. If you run a fleet or passive tracking and need uploads that
+survive app kill, use the native sync module instead:
+
+```ts
+import {
+  configureSync,
+  syncNow,
+  getSyncState,
+  addSyncUploadListener,
+  addSyncErrorListener,
+} from '@nobody-os/react-native-background-geolocation/sync';
+
+await configureSync({
+  url: 'https://your-server.example.com/fixes',
+  headers: { Authorization: 'Bearer …' },
+  batchSize: 50,
+  deviceId: 'van-7',
+});
+
+// Later, while JS is alive:
+const { uploadedCount, remainingCount } = await syncNow();
+const state = await getSyncState(); // queueDepth, lastUploadAt, lastError
+addSyncUploadListener((e) => console.log('uploaded', e.uploadedCount));
+addSyncErrorListener((e) => console.warn('sync failed', e.message));
+```
+
+The queue and the uploader live in the native engine, not in JS.
+Every accepted fix is written to a persistent on-device queue
+(append-only file, oldest first) the moment the engine delivers it,
+and batches upload in the background. The queue mirrors
+`OfflineFixQueue`'s semantics: a batch leaves the queue only after
+the server answers HTTP 2xx; any other outcome keeps the batch
+queued and retries with exponential backoff (base delay doubled per
+consecutive failure, capped at the max). The only other removal
+paths are the max-size trim (oldest first) and an explicit
+`clearSyncQueue()`.
+
+**When you need this vs `OfflineFixQueue`:** use the JS queue when
+your app is normally open and you want full control of storage and
+sending in TypeScript. Use `/sync` when fixes must keep flowing
+while the app is closed or terminated — fleet tracking, passive
+logging, anything where the phone, not the user, is the operator.
+
+**Payload.** The default body is
+`{"fixes":[{latitude, longitude, accuracy, altitude, speed, heading,
+timestamp, isMock}, …],"deviceId":"…"}` (or `"deviceId":null` when
+unset), with `timestamp` in epoch milliseconds. `bodyTemplate`
+replaces that shape: `{fixes}` becomes the fixes array,
+`{deviceId}` the JSON-encoded device id. `method` is `POST` by
+default (`PUT` also accepted). There is no server component and no
+opinion on your backend beyond this default payload.
+
+**What each OS actually allows, honestly.** Sync is fully inert
+until `configureSync()` is called: nothing is queued, nothing is
+uploaded, no timers run. The config persists natively, so a
+restarted service or a relaunched app resumes without JS.
+
+- **Android:** the foreground service survives the app being swiped
+  away, and a system kill restarts it (`START_STICKY`) into a
+  process with no JS runtime — the service re-reads the persisted
+  config and keeps recording and uploading. Uploads also fire when a
+  network appears. A *user* force-stop is different: the system will
+  not restart anything until the user opens the app again.
+- **iOS:** after a system termination, iOS relaunches the app for
+  significant location changes (requires "Always" authorization and
+  the location background mode, which this library already sets up),
+  tracking resumes, and any backlog flushes. A *user* force-kill
+  (swiping up in the app switcher) disables OS relaunch entirely —
+  Apple documents this, and no library can work around it. While
+  the app is terminated, uploads happen on fix arrivals, the retry
+  timer, and relaunch; there is no background network-change trigger
+  on iOS.
+
+Events (`onSyncUpload`, `onSyncError`) are best-effort: when JS is
+down, uploads still happen and no event is delivered.
+`getSyncState()` is how JS catches up when it returns. The library
+declares the `INTERNET` permission (a normal permission — no runtime
+prompt, no user-visible change); it is only used by the `/sync`
+uploader, and only after `configureSync()`.
+
 ## Roadmap
 
 The full plan lives in [ROADMAP.md](ROADMAP.md) and in the issue
