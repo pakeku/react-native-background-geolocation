@@ -11,7 +11,12 @@
       "default": "./lib/module/index.js"
     },
     "./package.json": "./package.json",
-    "./app.plugin.js": "./app.plugin.js"
+    "./app.plugin.js": "./app.plugin.js",
+    "./sync": {
+      "pakeku-react-native-background-geolocation-source": "./src/sync/index.tsx",
+      "types": "./lib/typescript/src/sync/index.d.ts",
+      "default": "./lib/module/sync/index.js"
+    }
   },
   "files": [
     "src",
@@ -117,7 +122,8 @@
     },
     "ios": {
       "modulesProvider": {
-        "ReactNativeBackgroundGeolocation": "ReactNativeBackgroundGeolocation"
+        "ReactNativeBackgroundGeolocation": "ReactNativeBackgroundGeolocation",
+        "ReactNativeBackgroundGeolocationSync": "ReactNativeBackgroundGeolocationSync"
       }
     }
   },
@@ -149,6 +155,7 @@
     },
     "testMatch": [
       "**/src/__tests__/**/*.test.ts?(x)",
+      "**/src/sync/__tests__/**/*.test.ts?(x)",
       "**/plugin/__tests__/**/*.test.js"
     ]
   },

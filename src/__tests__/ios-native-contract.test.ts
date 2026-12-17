@@ -48,6 +48,8 @@ describe('iOS codegen registration contract', () => {
   it('declares ios.modulesProvider mapping the module name to its class', () => {
     expect(pkg.codegenConfig?.ios?.modulesProvider).toEqual({
       ReactNativeBackgroundGeolocation: 'ReactNativeBackgroundGeolocation',
+      ReactNativeBackgroundGeolocationSync:
+        'ReactNativeBackgroundGeolocationSync',
     });
   });
 
