@@ -109,4 +109,5 @@ jobs:
           path: |
             logcat.txt
             smoke-android.png
+            window_dump.xml
           if-no-files-found: ignore

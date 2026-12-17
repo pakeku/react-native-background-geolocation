@@ -40,18 +40,43 @@ fail() {
   exit 1
 }
 
-# Dump the current UI hierarchy to $DUMP_XML. Retries: the dump can fail
-# with "could not get idle state" while the app is still settling.
+# Dump the current UI hierarchy to $DUMP_XML (and to window_dump.xml in
+# the workspace, so it ships in the diagnostics artifact). Retries: the
+# dump can fail with "could not get idle state" while the app settles.
 dump_ui() {
   local attempt
   for attempt in 1 2 3; do
     if adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 &&
       adb pull /sdcard/window_dump.xml "$DUMP_XML" >/dev/null 2>&1; then
+      cp "$DUMP_XML" window_dump.xml 2>/dev/null || true
       return 0
     fi
     sleep 2
   done
   return 1
+}
+
+# Print every node with text in the current dump (class + text), so the
+# CI log shows what the hierarchy actually contains when a lookup fails.
+dump_node_texts() {
+  python3 - "$DUMP_XML" <<'PY'
+import sys, xml.etree.ElementTree as ET
+
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception as e:
+    print(f"  (could not parse UI dump: {e})")
+    sys.exit(0)
+seen = 0
+for node in root.iter("node"):
+    text = node.get("text") or ""
+    desc = node.get("content-desc") or ""
+    if text or desc:
+        print(f"  {node.get('class')}: text={text!r} desc={desc!r}")
+        seen += 1
+if seen == 0:
+    print("  (no nodes with text in UI dump)")
+PY
 }
 
 # Print the center coordinates of the node whose text is $1.
@@ -112,6 +137,8 @@ for attempt in $(seq 1 6); do
       break
     fi
     echo "  attempt $attempt/6: $(cat /tmp/button_err.txt)"
+    echo "  UI hierarchy at attempt $attempt:"
+    dump_node_texts | head -30
   else
     echo "  attempt $attempt/6: UI dump failed"
   fi
