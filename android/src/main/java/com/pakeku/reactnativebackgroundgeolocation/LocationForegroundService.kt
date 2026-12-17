@@ -79,6 +79,11 @@ class LocationForegroundService : Service(), LocationListener {
     }
     locationManager = manager
 
+    // Background sync resumes here too, including a START_STICKY
+    // restart into a process with no JS runtime: the manager reads
+    // the persisted config and keeps uploading without JS.
+    SyncManager.onServiceStarted(this)
+
     val provider = pickProvider(manager, intent?.getStringExtra(EXTRA_DESIRED_ACCURACY))
     if (provider == null) {
       errorListener?.invoke(2, "No location provider is enabled")
@@ -197,6 +202,7 @@ class LocationForegroundService : Service(), LocationListener {
   }
 
   override fun onDestroy() {
+    SyncManager.onServiceDestroyed(this)
     resetGate()
     motionDetector?.stop()
     motionDetector = null
@@ -210,6 +216,10 @@ class LocationForegroundService : Service(), LocationListener {
   }
 
   override fun onLocationChanged(location: Location) {
+    // Durable first: the sync queue records the fix before the
+    // volatile JS emit, so a crash between the two cannot lose it.
+    // No-op unless sync was configured.
+    SyncManager.recordFix(this, location)
     fixListener?.invoke(location)
     syncGeofencesIfChanged()
     geofenceEvaluator.evaluate(location)

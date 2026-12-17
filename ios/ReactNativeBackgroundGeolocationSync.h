@@ -1,0 +1,5 @@
+#import <ReactNativeBackgroundGeolocationSpec/ReactNativeBackgroundGeolocationSpec.h>
+
+@interface ReactNativeBackgroundGeolocationSync : NativeReactNativeBackgroundGeolocationSyncSpecBase <NativeReactNativeBackgroundGeolocationSyncSpec>
+
+@end

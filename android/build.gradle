@@ -33,4 +33,8 @@ android {
 
 dependencies {
   implementation "com.facebook.react:react-android"
+
+  // Sync queue/uploader unit tests run on a plain JVM (java.io +
+  // HttpURLConnection only, no Android framework classes).
+  testImplementation "junit:junit:4.13.2"
 }

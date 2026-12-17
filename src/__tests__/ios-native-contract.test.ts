@@ -60,3 +60,125 @@ describe('iOS codegen registration contract', () => {
     );
   });
 });
+
+/**
+ * Background sync wiring (issue #23): the core engine must hand
+ * every emitted fix to the native sync queue, and a relaunched
+ * session must flush any backlog — otherwise fixes recorded while
+ * JS is down would never reach a server. Jest cannot run the ObjC
+ * side, so these tests pin the wiring in the shipped source.
+ */
+const syncMm = readFileSync(
+  join(__dirname, '..', '..', 'ios', 'ReactNativeBackgroundGeolocationSync.mm'),
+  'utf8'
+);
+const syncHeader = readFileSync(
+  join(__dirname, '..', '..', 'ios', 'ReactNativeBackgroundGeolocationSync.h'),
+  'utf8'
+);
+const syncEngine = readFileSync(
+  join(__dirname, '..', '..', 'ios', 'RNBackgroundSync.m'),
+  'utf8'
+);
+
+describe('iOS background sync wiring', () => {
+  it('records every emitted fix to the sync queue', () => {
+    expect(mm).toMatch(/#import "RNBackgroundSync\.h"/);
+    expect(mm).toMatch(/\[\[RNBackgroundSync sharedManager\] recordFix:fix\]/);
+  });
+
+  it('flushes a sync backlog when a terminated session is restored', () => {
+    expect(mm).toMatch(
+      /\[\[RNBackgroundSync sharedManager\] flushIfConfigured\]/
+    );
+  });
+
+  it('sync TurboModule implements the generated spec and its module name', () => {
+    expect(syncHeader).toMatch(
+      /@interface ReactNativeBackgroundGeolocationSync : NativeReactNativeBackgroundGeolocationSyncSpecBase <NativeReactNativeBackgroundGeolocationSyncSpec>/
+    );
+    expect(syncMm).toMatch(/return @"ReactNativeBackgroundGeolocationSync";/);
+    expect(syncMm).toMatch(/NativeReactNativeBackgroundGeolocationSyncSpecJSI/);
+  });
+
+  it('sync engine uploads with NSURLSession and a serial queue, no new frameworks', () => {
+    expect(syncEngine).toMatch(/NSURLSession sharedSession/);
+    expect(syncEngine).toMatch(
+      /dispatch_queue_create\("com\.pakeku\.rnbg\.sync", DISPATCH_QUEUE_SERIAL\)/
+    );
+    expect(syncEngine).toMatch(/queue\.jsonl/);
+  });
+
+  it('sync engine removes a batch only on HTTP 2xx', () => {
+    expect(syncEngine).toMatch(/status >= 200 && status < 300/);
+  });
+});
+
+/**
+ * Android sync wiring (issue #23): the foreground service must
+ * record fixes to the sync queue itself — not via the module's
+ * fixListener, which is null after a START_STICKY restart into a
+ * JS-less process — and the package must register the sync module.
+ */
+const serviceKt = readFileSync(
+  join(
+    __dirname,
+    '..',
+    '..',
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'pakeku',
+    'reactnativebackgroundgeolocation',
+    'LocationForegroundService.kt'
+  ),
+  'utf8'
+);
+const packageKt = readFileSync(
+  join(
+    __dirname,
+    '..',
+    '..',
+    'android',
+    'src',
+    'main',
+    'java',
+    'com',
+    'pakeku',
+    'reactnativebackgroundgeolocation',
+    'ReactNativeBackgroundGeolocationPackage.kt'
+  ),
+  'utf8'
+);
+const androidManifest = readFileSync(
+  join(__dirname, '..', '..', 'android', 'src', 'main', 'AndroidManifest.xml'),
+  'utf8'
+);
+
+describe('Android background sync wiring', () => {
+  it('service records fixes to the sync queue on every location update', () => {
+    expect(serviceKt).toMatch(/SyncManager\.recordFix\(this, location\)/);
+  });
+
+  it('service resumes sync on start, including a STICKY restart', () => {
+    expect(serviceKt).toMatch(/SyncManager\.onServiceStarted\(this\)/);
+    expect(serviceKt).toMatch(/SyncManager\.onServiceDestroyed\(this\)/);
+  });
+
+  it('package registers the sync TurboModule', () => {
+    expect(packageKt).toMatch(
+      /ReactNativeBackgroundGeolocationSyncModule\.NAME ->/
+    );
+    expect(packageKt).toMatch(
+      /ReactNativeBackgroundGeolocationSyncModule\.NAME to ReactModuleInfo/
+    );
+  });
+
+  it('library manifest declares INTERNET for the uploader', () => {
+    expect(androidManifest).toMatch(
+      /<uses-permission android:name="android\.permission\.INTERNET" \/>/
+    );
+  });
+});

@@ -1,4 +1,5 @@
 #import "ReactNativeBackgroundGeolocation.h"
+#import "RNBackgroundSync.h"
 #import <CoreLocation/CoreLocation.h>
 #import <CoreMotion/CoreMotion.h>
 
@@ -715,6 +716,9 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
   _locationManager.showsBackgroundLocationIndicator = YES;
   self.tracking = YES;
   [self startMotionUpdates];
+  // A relaunched session may have a sync backlog: the manager reads
+  // its persisted config and uploads without JS ever asking.
+  [[RNBackgroundSync sharedManager] flushIfConfigured];
 }
 
 - (NSDictionary *)dictionaryFromLocation:(CLLocation *)location
@@ -950,6 +954,10 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
     self.sessionEmitCount += 1;
     self.lifetimeLocationsEmitted += 1;
     [self emitOnLocation:fix];
+    // Durable first, in the same breath: the sync queue records the
+    // fix before anything downstream can lose it. No-op unless sync
+    // was configured — the default import pays nothing for this line.
+    [[RNBackgroundSync sharedManager] recordFix:fix];
     if (self.sessionEmitCount % 25 == 0) {
       [self emitDiagnostic:[NSString stringWithFormat:@"fixes: delivered=%ld emitted=%ld",
                                                       (long)self.sessionFixCount,

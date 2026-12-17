@@ -6,6 +6,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
+      INTERNET is a normal (non-dangerous) permission: no runtime
+      prompt, no user-visible change. It is only used by the optional
+      /sync uploader, and only after configureSync() is called; an
+      app that never imports /sync makes no network traffic.
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <application>
         <service
