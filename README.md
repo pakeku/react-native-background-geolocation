@@ -155,11 +155,13 @@ const fix = await BackgroundGeolocation.getCurrentPosition();
 | `addErrorListener(cb)` | Subscribe to native errors (`code` 1 = permission denied, 2 = position unavailable, 3 = timeout). |
 | `addMotionListener(cb)` | Subscribe to motion activity changes while tracking: `still`, `walking`, `running`, `cycling`, `driving`, from the OS motion hardware (CoreMotion on iOS; accelerometer + step counter on Android). |
 | `addProviderListener(cb)` | Subscribe to provider and authorization changes: GPS or network provider toggled, permission granted, upgraded, or revoked. |
-| `addGeofence(geofence)` | Register a circular region (`{id, latitude, longitude, radius, notifyOnEntry?, notifyOnExit?}`) to watch, or replace one by id. See Geofencing below. |
+| `addGeofence(geofence)` | Register a circular region (`{id, latitude, longitude, radius, notifyOnEntry?, notifyOnExit?, startTrackingOnTransition?}`) to watch, or replace one by id. See Geofencing below. |
 | `addGeofences(geofences)` | Register several regions at once, or replace them by id. |
 | `removeGeofence(id)` | Unregister a region by id. Unknown ids are ignored. |
 | `removeAllGeofences()` | Unregister every region. |
 | `getGeofences()` | The registered regions, with notification defaults applied. |
+| `getPendingGeofenceEvents()` | Transitions the OS delivered while JS was down (Android only; iOS returns `[]`). Reading them clears the store — call once on app start. |
+| `isOsGeofencingAvailable()` | Whether OS-registered geofences can wake the app while tracking is stopped. |
 | `addGeofenceListener(cb)` | Subscribe to geofence entries and exits. Returns a subscription with `.remove()`. |
 
 Plus the pure layer, exported from the same package: `haversineMeters`,
@@ -237,10 +239,63 @@ Platform notes:
   authorization, like tracking restoration. Treat **~100 m as the
   practical minimum radius**: smaller fences are inside GPS noise.
 - **Android** evaluates regions inside the foreground service's fix
-  pipeline, so events fire **while tracking runs**. There is no OS
-  region monitoring on Android in this library: the Play Services
-  Geofencing API would break the no-Play-Services design, so fences
-  are computed from the same fixes tracking already collects.
+  pipeline while tracking runs, and registers them with the OS
+  (Play Services `GeofencingClient`) while tracking is stopped, so
+  entries and exits can wake the app without 24/7 tracking. The OS
+  keeps the registration across process death; the registry itself
+  persists natively and is re-registered after a reboot. When
+  tracking starts again the OS set is dropped, so a crossing can
+  never fire twice. OS events carry the triggering fix, or a
+  synthetic fix at the region center when the OS delivers none.
+  Treat **~100 m as the practical minimum radius**, and note the OS
+  accepts at most **100 regions per app** (the first 100 in
+  registration order win).
+
+### OS geofences on Android (wake while stopped)
+
+The OS path is the point of registering regions: arrival and
+departure use cases without running the tracker all day. It works
+like this:
+
+- **When it applies.** While tracking runs, the in-app evaluator
+  owns the regions. The moment `stop()` is called (or a region is
+  registered while stopped), the regions go to the OS. The switch is
+  automatic; the JS API is one shape either way.
+- **Play Services.** OS registration needs Play Services
+  (`GoogleApiAvailability` SUCCESS). The dependency is
+  `compileOnly`: it never ships in the AAR, and every call site is
+  gated on availability, so de-Googled builds stay clean and
+  `isOsGeofencingAvailable()` reports `false` there. Without Play
+  Services, regions still work — only while tracking runs, through
+  the evaluator. Headless JS is out of scope: there is no
+  background JS task on wake.
+- **Permissions.** OS geofences need background location
+  (`ACCESS_BACKGROUND_LOCATION`): the OS will not deliver
+  transitions to a stopped app without it. The Expo config plugin
+  writes it when `locationAlways` is on (the default).
+- **Events while JS is down.** A transition that fires with no JS
+  runtime is persisted, not lost. Call `getPendingGeofenceEvents()`
+  once on app start to read and clear them — the catch-up, the way
+  `getSyncState()` is the catch-up for background sync. When JS is
+  up, the same events arrive live through `addGeofenceListener`;
+  an event is never both stored and emitted, so the catch-up cannot
+  duplicate a live delivery.
+- **Starting tracking on a transition.** Set
+  `startTrackingOnTransition: true` on a region and the wake starts
+  the foreground tracking service (with its defaults; call `start()`
+  when the app comes to the foreground to take over the session).
+  Android 12+ may refuse a background service start; the library
+  then posts a tap-to-start notification instead. Default `false`.
+- **Battery.** OS geofences are hardware-batched by the OS and cost
+  far less than continuous tracking — that is the reason to use them
+  instead of leaving the tracker on. No continuous GPS runs while
+  stopped.
+- **Limits worth knowing.** A user force-stop (swipe away in
+  Settings, not the recents swipe) blocks broadcasts until the user
+  manually relaunches the app — that is an Android platform rule,
+  not this library. Registration uses initial trigger 0, so
+  registering a fence around the current location never synthesizes
+  an "enter"; only genuine crossings after registration fire.
 
 ### Offline queue
 
