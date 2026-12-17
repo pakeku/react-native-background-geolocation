@@ -1,11 +1,15 @@
 name: Smoke Android
 
 # Build the example app for Android, boot an emulator, install and
-# launch the app, and prove the process survives launch with no fatal
-# exception in logcat. This is the Android twin of the iOS smoke test:
-# a launch crash can never ship silently again (learned the hard way
-# on Dec 6, 2026). Runs on pushes that touch Android or JS sources,
-# and on demand as a diagnostic.
+# launch the app, start tracking with a simulated location, and prove a
+# fix lands in the UI — with the process alive and no fatal exception in
+# logcat. This is the Android twin of the iOS smoke test: a launch crash
+# can never ship silently again (learned the hard way on Dec 6, 2026).
+# The verification lives in scripts/smoke-android.sh (a real bash script,
+# not an inline block: the emulator-runner action executes its `script:`
+# one line per /usr/bin/sh invocation, so no multi-line if blocks and no
+# script-local variables survive there). Runs on pushes that touch
+# Android or JS sources, and on demand as a diagnostic.
 on:
   # PARKED as manual-only (Dec 6, 2026): two manual runs on macOS runners
   # failed before the emulator ever registered with adb, so push-triggered
@@ -16,7 +20,9 @@ on:
   # because GitHub's macOS runners cannot give QEMU a working
   # Hypervisor.framework. The "Unable to connect to adb daemon" line was
   # a symptom, not the cause. This job now runs on ubuntu + KVM instead.
-  # Re-enable the push trigger below once a manual run is green.
+  # A manual run on ubuntu + KVM went green on Dec 8, 2026 (~6.5 min),
+  # but it only proved launch, not tracking. Re-enable the push trigger
+  # below once a manual run is green WITH the tracking assertion.
   workflow_dispatch:
   # push:
   #   branches: [main]
@@ -81,23 +87,11 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          # The emulator-runner action executes this script ONE LINE per
-          # /usr/bin/sh invocation, so every line must be self-contained:
-          # no multi-line if blocks (they die with "Syntax error: end of
-          # file unexpected") and no script-local variables carrying
-          # across lines ($PACKAGE works because it is job env). Keep
-          # each check on a single line.
-          script: |
-            adb install -r example/android/app/build/outputs/apk/debug/app-debug.apk
-            adb logcat -c
-            adb shell am start -n "$PACKAGE/.MainActivity"
-            sleep 15
-            adb shell screencap -p /sdcard/smoke.png
-            adb pull /sdcard/smoke.png smoke-android.png || true
-            adb logcat -d > logcat.txt
-            adb shell pidof "$PACKAGE" || { echo "FAIL: $PACKAGE is not running after launch"; exit 1; }
-            if grep -q "FATAL EXCEPTION" logcat.txt; then echo "FAIL: fatal exception in logcat"; grep -A 20 "FATAL EXCEPTION" logcat.txt | head -40; exit 1; fi
-            echo "SMOKE OK: launched with no fatal exception"
+          # Verification lives in scripts/smoke-android.sh: the
+          # emulator-runner action executes this script ONE LINE per
+          # /usr/bin/sh invocation, so the real checks (multi-line
+          # logic, variables, retries) cannot live here. One line only.
+          script: bash scripts/smoke-android.sh
 
       - name: Upload diagnostics
         if: always()
