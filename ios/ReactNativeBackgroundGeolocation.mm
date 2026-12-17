@@ -410,6 +410,13 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
   BOOL notifyOnExit = [input[@"notifyOnExit"] respondsToSelector:@selector(boolValue)]
       ? [input[@"notifyOnExit"] boolValue]
       : YES;
+  // Android-only (issue #25): accepted so the region shape stays one
+  // across platforms, but iOS ignores it — region callbacks already
+  // wake the app, and tracking is driven from JS.
+  BOOL startTrackingOnTransition =
+      [input[@"startTrackingOnTransition"] respondsToSelector:@selector(boolValue)]
+      ? [input[@"startTrackingOnTransition"] boolValue]
+      : NO;
   return @{
     @"id" : geofenceId,
     @"latitude" : latitude,
@@ -417,6 +424,7 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
     @"radius" : radius,
     @"notifyOnEntry" : @(notifyOnEntry),
     @"notifyOnExit" : @(notifyOnExit),
+    @"startTrackingOnTransition" : @(startTrackingOnTransition),
   };
 }
 
@@ -870,6 +878,7 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
 {
   auto notifyOnEntry = geofence.notifyOnEntry();
   auto notifyOnExit = geofence.notifyOnExit();
+  auto startTrackingOnTransition = geofence.startTrackingOnTransition();
   [self registerGeofence:@{
     @"id" : geofence.id_(),
     @"latitude" : @(geofence.latitude()),
@@ -877,6 +886,11 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
     @"radius" : @(geofence.radius()),
     @"notifyOnEntry" : @(notifyOnEntry.has_value() ? notifyOnEntry.value() : true),
     @"notifyOnExit" : @(notifyOnExit.has_value() ? notifyOnExit.value() : true),
+    // Android-only (issue #25): kept so the region shape stays one
+    // across platforms; iOS ignores it.
+    @"startTrackingOnTransition" : @(startTrackingOnTransition.has_value()
+                                         ? startTrackingOnTransition.value()
+                                         : false),
   }];
   resolve(nil);
 }
@@ -919,6 +933,21 @@ static NSString *const kRNBGGeofencesKey = @"RNBG.geofences";
 - (void)getGeofences:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
 {
   resolve([self.geofenceRegistry copy]);
+}
+
+- (void)getPendingGeofenceEvents:(RCTPromiseResolveBlock)resolve
+                          reject:(RCTPromiseRejectBlock)reject
+{
+  // iOS delivers region events live (including on background
+  // relaunch); there is no pending store on this platform. The
+  // Android OS path is the one that needs the catch-up call.
+  resolve(@[]);
+}
+
+- (void)isOsGeofencingAvailable:(RCTPromiseResolveBlock)resolve
+                          reject:(RCTPromiseRejectBlock)reject
+{
+  resolve(@([CLLocationManager isMonitoringAvailableForClass:[CLCircularRegion class]]));
 }
 
 #pragma mark - CLLocationManagerDelegate
