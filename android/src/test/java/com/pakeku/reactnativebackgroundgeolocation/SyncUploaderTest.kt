@@ -1,7 +1,12 @@
 package com.pakeku.reactnativebackgroundgeolocation
 
-import com.sun.net.httpserver.HttpServer
-import java.net.InetSocketAddress
+import java.io.BufferedInputStream
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.After
@@ -12,12 +17,18 @@ import org.junit.Test
 
 /**
  * Payload shaping, the retry curve, and the uploader against a real
- * local HTTP endpoint (a throwaway JDK HttpServer on localhost — no
- * public service, no network beyond loopback).
+ * local HTTP endpoint (a throwaway loopback server — no public
+ * service, no network beyond loopback).
+ *
+ * The stub is a plain ServerSocket, not the JDK's
+ * com.sun.net.httpserver.HttpServer: that class lives in the
+ * jdk.httpserver module, which is not on the compile classpath of
+ * an Android unit test, so the test never compiled in CI.
  */
 class SyncUploaderTest {
 
-  private lateinit var server: HttpServer
+  private lateinit var serverSocket: ServerSocket
+  private lateinit var serverThread: Thread
   private var port: Int = 0
   private val receivedBodies = CopyOnWriteArrayList<String>()
   private val receivedMethods = CopyOnWriteArrayList<String>()
@@ -26,24 +37,82 @@ class SyncUploaderTest {
 
   @Before
   fun setUp() {
-    server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    port = server.address.port
-    server.createContext("/fixes") { exchange ->
-      receivedMethods.add(exchange.requestMethod)
-      receivedAuth.add(exchange.requestHeaders.getFirst("Authorization"))
-      val body = exchange.requestBody.readAllBytes().toString(StandardCharsets.UTF_8)
-      receivedBodies.add(body)
-      val bytes = "{}".toByteArray(StandardCharsets.UTF_8)
-      exchange.sendResponseHeaders(nextStatus, bytes.size.toLong())
-      exchange.responseBody.use { it.write(bytes) }
+    serverSocket = ServerSocket(0, 0, InetAddress.getByName("127.0.0.1"))
+    port = serverSocket.localPort
+    serverThread = Thread {
+      while (!serverSocket.isClosed) {
+        try {
+          handle(serverSocket.accept())
+        } catch (_: IOException) {
+          break
+        }
+      }
+    }.apply {
+      isDaemon = true
+      start()
     }
-    server.executor = null
-    server.start()
   }
 
   @After
   fun tearDown() {
-    server.stop(0)
+    serverSocket.close()
+    serverThread.join(1_000)
+  }
+
+  /**
+   * One minimal HTTP/1.1 exchange: request line, headers, a body
+   * of exactly Content-Length bytes (test bodies are ASCII, so
+   * byte and char counts agree), then a fixed "{}" response with
+   * the configured status and Connection: close.
+   */
+  private fun handle(socket: Socket) {
+    socket.use { s ->
+      val reader = BufferedReader(
+        InputStreamReader(BufferedInputStream(s.getInputStream()), StandardCharsets.UTF_8),
+      )
+      val requestLine = reader.readLine() ?: return
+      val method = requestLine.substringBefore(' ')
+      var contentLength = 0
+      var auth: String? = null
+      while (true) {
+        val line = reader.readLine() ?: break
+        if (line.isEmpty()) break
+        val parts = line.split(":", limit = 2)
+        if (parts.size < 2) continue
+        val name = parts[0].trim()
+        val value = parts[1].trim()
+        if (name.equals("Content-Length", ignoreCase = true)) {
+          contentLength = value.toIntOrNull() ?: 0
+        }
+        if (name.equals("Authorization", ignoreCase = true)) {
+          auth = value
+        }
+      }
+      receivedMethods.add(method)
+      receivedAuth.add(auth)
+      val bodyChars = CharArray(contentLength)
+      var read = 0
+      while (read < contentLength) {
+        val n = reader.read(bodyChars, read, contentLength - read)
+        if (n == -1) break
+        read += n
+      }
+      receivedBodies.add(String(bodyChars, 0, read))
+      val payload = "{}".toByteArray(StandardCharsets.UTF_8)
+      val reason = when (nextStatus) {
+        200 -> "OK"
+        500 -> "Internal Server Error"
+        else -> "Status"
+      }
+      val head = "HTTP/1.1 $nextStatus $reason\r\n" +
+        "Content-Type: application/json\r\n" +
+        "Content-Length: ${payload.size}\r\n" +
+        "Connection: close\r\n\r\n"
+      val out = s.getOutputStream()
+      out.write(head.toByteArray(StandardCharsets.US_ASCII))
+      out.write(payload)
+      out.flush()
+    }
   }
 
   private fun config(status: Int = 200): SyncUploader.UploadConfig {
