@@ -86,7 +86,10 @@ class GeofenceWakeTest {
       )
       .build()
     val parcel = Parcel.obtain()
-    geofence.writeToParcel(parcel, 0)
+    // Geofence itself does not expose writeToParcel; the concrete
+    // instance is Parcelable, so write through that interface (no
+    // class-name prefix, unlike writeParcelable).
+    (geofence as android.os.Parcelable).writeToParcel(parcel, 0)
     val geofenceBytes = parcel.marshall()
     parcel.recycle()
     val intent = Intent(context, GeofenceBroadcastReceiver::class.java).apply {
