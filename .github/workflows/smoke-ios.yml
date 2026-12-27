@@ -16,6 +16,9 @@ on:
       - 'example/**'
       - '.github/workflows/smoke-ios.yml'
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

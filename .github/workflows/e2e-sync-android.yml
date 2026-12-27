@@ -21,6 +21,9 @@ on:
       - 'scripts/sync-catcher.py'
       - '.github/workflows/e2e-sync-android.yml'
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

@@ -20,6 +20,9 @@ on:
       - 'scripts/e2e-os-geofence-android.sh'
       - '.github/workflows/e2e-os-geofence-android.yml'
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
