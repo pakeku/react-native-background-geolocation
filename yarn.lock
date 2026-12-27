@@ -5331,7 +5331,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"glob@npm:^13.0.6":
+"glob@npm:14.0.9":
   version: 14.0.9
   resolution: "glob@npm:14.0.9"
   dependencies:
@@ -8763,7 +8763,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tar@npm:^7.5.7":
+"tar@npm:8.2.2":
   version: 8.2.2
   resolution: "tar@npm:8.2.2"
   checksum: 10c0/483d27e6aab8990ca7fe0e88d93a71cd43f33220aab99387d84e9d46627f13d3df57a5c5cfd025da52a71a3148044546ebd93cc679010a6c3e4660f5cbb33dd3
