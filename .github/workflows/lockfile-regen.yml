@@ -21,6 +21,12 @@ jobs:
         with:
           node-version: 22
       - name: Install (mutable — rewrites yarn.lock)
+        env:
+          # The branch's hand-built lockfile carries wrong checksums
+          # for the three overridden packages; "update" makes Yarn
+          # rewrite them from the archives it fetches instead of
+          # throwing YN0018.
+          YARN_CHECKSUM_BEHAVIOR: update
         run: node .yarn/releases/yarn-4.18.1.cjs install
       - name: Upload regenerated yarn.lock
         uses: actions/upload-artifact@v4
