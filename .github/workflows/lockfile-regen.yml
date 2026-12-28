@@ -1,0 +1,30 @@
+# One-off helper (temporary): regenerate yarn.lock on a runner with a
+# working network, because the sandbox that authored PR #26 cannot
+# fetch through its proxy with Yarn's stack. Berry checksums are
+# hashes of Berry's own repacked zips, so only Yarn itself can write
+# them. Dispatch manually on the PR branch, download the yarn.lock
+# artifact, commit it locally, then delete this file.
+name: Lockfile regen (one-off)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install (mutable — rewrites yarn.lock)
+        run: node .yarn/releases/yarn-4.18.1.cjs install
+      - name: Upload regenerated yarn.lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: yarn-lock-regen
+          path: yarn.lock
+          if-no-files-found: error
